@@ -500,9 +500,18 @@ def list_pipeline_versions(state: State, name: str) -> list[dict]:
 
 
 def get_pipeline(state: State, name: str, version: str | None = None, *,
-                 verify: bool = False) -> dict:
-    """A pipeline with one version's graph. With `verify`, also whether the
-    files that version names are on this machine — see `pipeline_paths`."""
+                 verify: bool = True) -> dict:
+    """A pipeline with one version's graph, and FIRST in the reply whether the
+    files that version names are on this machine (`paths`, see
+    `pipeline_paths`).
+
+    First, and without being asked for. It was an option (`verify=True`), and
+    an option is something a reader has to know to pass: the sessions that run
+    these pipelines are mostly local models on a short guide, which never
+    hear of it (user, 2026-11-29: "Gemma4같은 로컬 모델도 알아볼 수 있게
+    되야함"). A record is long — tens of kilobytes of steps — so the verdict
+    goes before it, where a reader that stops early has already read it.
+    `verify=False` skips the look."""
     pid = _norm(name)
     doc = state.backend.get_doc(_pipeline_path(state, pid))
     if doc is None:
@@ -519,7 +528,7 @@ def get_pipeline(state: State, name: str, version: str | None = None, *,
             raise NotFound(f"version {version!r} of {pid!r} not found")
     out = {**doc, "versions": [v["version"] for v in versions], "current": current}
     if verify:
-        out["paths"] = _paths(state, doc, current)
+        out = {"paths": _paths(state, doc, current), **out}
     return out
 
 

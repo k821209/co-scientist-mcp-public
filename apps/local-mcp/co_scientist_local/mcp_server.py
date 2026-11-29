@@ -2653,17 +2653,14 @@ def build_mcp(state: State) -> FastMCP:
 
     @mcp.tool()
     def get_pipeline(name: str, version: str | None = None,
-                     verify: bool = False) -> dict[str, Any]:
-        """A pipeline with one version's full graph. Defaults to the latest.
-
-        `verify=True` also looks for the files that version names and answers
-        in `paths`: `found`, `missing`, and `not_checked` — a step on another
-        machine, a repo that is a URL — each with its reason, plus `commit`
-        (the recorded commit against the checkout here: matches, differs,
-        uncommitted, not_recorded). A record is read as the procedure before
-        anything is run, and it returns the same whether the file it names
-        exists or not; ask this before acting on a path in one. "Not checked"
-        is not "found": `paths.note` says which host to look on."""
+                     verify: bool = True) -> dict[str, Any]:
+        """A pipeline with one version's full graph (the latest by default) —
+        the procedure to follow. READ `paths.note` FIRST: it is at the top of
+        the reply and says, in plain sentences, which files the steps name are
+        MISSING on this machine, which were not looked for (a step on another
+        machine — look there), and whether the code matches the recorded
+        commit. Do not run a step whose file is MISSING. "Not looked for" is
+        not "found". `verify=False` skips the look."""
         return _pipelines.get_pipeline(state, name, version, verify=verify)
 
     @mcp.tool()

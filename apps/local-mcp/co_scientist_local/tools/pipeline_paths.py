@@ -292,18 +292,32 @@ def check(pipeline: dict, version: dict | None, names=()) -> dict | None:
             missing.append({**entry, "near": [index[n][0] for n in near]})
 
     commit = _commit(version.get("commit"), repo)
-    return {"host": this_host(), "repo": repo, "found": found, "missing": missing,
-            "not_checked": not_checked, "commit": commit,
-            "note": _note(repo, found, missing, not_checked, commit)}
+    # `note` first: it is the whole answer in a few sentences, and the lists
+    # after it are its evidence. A reader that takes in only the start of a
+    # reply — a small model, a truncated one — has then read the verdict.
+    return {"note": _note(repo, found, missing, not_checked, commit),
+            "host": this_host(), "missing": missing, "not_checked": not_checked,
+            "found": found, "repo": repo, "commit": commit}
 
 
 def _note(repo: dict, found: list, missing: list, not_checked: list, commit: dict) -> str:
+    """The answer in plain sentences, worst first.
+
+    Written to be acted on by a reader with no guide in front of it: each
+    sentence says one thing, names the file and the step, and says what to do.
+    """
     said: list[str] = []
     total = len(found) + len(missing) + len(not_checked)
     if repo["state"] == "missing":
         said.append(f"The repo is MISSING: {repo['why']}.")
+    for item in missing:
+        near = f" The nearest name there is {', '.join(item['near'])}." if item.get("near") else ""
+        said.append(f"MISSING: {item['file']} (step {item['process']}) is not on this machine "
+                    f"({this_host()}). Do not run that step as written.{near}")
     if not total:
         said.append("No step names a file, so there was nothing to look for.")
+    elif not missing and not not_checked:
+        said.append(f"All {total} file{'s' if total != 1 else ''} the steps name are on this machine ({this_host()}).")
     else:
         parts = [f"{len(found)} found"]
         if missing:
@@ -311,16 +325,13 @@ def _note(repo: dict, found: list, missing: list, not_checked: list, commit: dic
         if not_checked:
             parts.append(f"{len(not_checked)} not looked for")
         said.append(f"{total} file{'s' if total != 1 else ''} named by the steps: " + ", ".join(parts) + ".")
-    for item in missing:
-        near = f" — nearest name there: {', '.join(item['near'])}" if item.get("near") else ""
-        said.append(f"MISSING: {item['file']} (step {item['process']}){near}.")
     if not_checked:
         reasons: dict[str, int] = {}
         for item in not_checked:
             reasons[item["why"]] = reasons.get(item["why"], 0) + 1
-        said.append("Not looked for is not found: "
+        said.append("Not looked for is NOT found: "
                     + "; ".join(f"{n} because {why}" for why, n in reasons.items())
-                    + ". Run this check on that machine, or look there yourself, before relying on those.")
+                    + ". Look on that machine before relying on those paths.")
     state = commit["state"]
     if state == "uncommitted":
         said.append(f"The checkout has {commit['dirty']} file(s) changed and not committed "

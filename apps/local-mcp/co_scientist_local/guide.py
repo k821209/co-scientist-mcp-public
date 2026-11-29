@@ -224,9 +224,10 @@ project you run it in, and per-project copies would drift.
   sentence and nothing stops the run that breaks it — make the guard, or know
   that there is none. A `check` is text: nothing here runs it. One that came
   with an IMPORTED pipeline is a stranger's shell command — read it first.
-- **A file a step names is looked for, and the answer has three values.** The
-  reply's `paths` — and `get_pipeline(name, verify=True)` for a version
-  already registered — says of each file a `tool` names: `found` (and where),
+- **A file a step names is looked for, and the answer has three values.**
+  `paths` — at the top of every `get_pipeline(name)` reply, and in the reply
+  to registering a version; read `paths.note` first — says of each file a
+  `tool` names: `found` (and where),
   `missing` (looked for under `repo`, not there, with the nearest name that
   is), or `not_checked` with the reason — the step runs on another machine,
   the repo is a URL, there is no repo. **Not checked is not found**: most
