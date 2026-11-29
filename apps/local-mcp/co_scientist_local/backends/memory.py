@@ -125,6 +125,10 @@ class InMemoryBackend(Backend):
             content = content.encode("utf-8")
         self._blobs[path] = content
 
+    def put_blob_file(self, path: str, local_path: str, content_type: str | None = None) -> None:
+        with open(local_path, "rb") as handle:
+            self.put_blob(path, handle.read())
+
     def get_blob(self, path: str) -> bytes | None:
         _split(path)
         return self._blobs.get(path)

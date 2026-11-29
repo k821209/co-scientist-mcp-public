@@ -18,6 +18,7 @@ once if it is not obvious from the conversation:
 |---|---|---|
 | this terminal | the path, written plainly | nothing needed — they open it |
 | the Scivo **web chat** (control page) | `![alt](/abs/path.png)` — the harness inlines it | a path outside the allowed roots (below) |
+| the Scivo **web chat**, a **video** | `![alt](/abs/clip.mp4)` — the harness uploads it and the page plays it (.mp4 .m4v .webm .mov, 300 MB a file) | a path outside the allowed roots; a file over the limit — both leave a note saying so |
 | the **dashboard**, now or later, or another machine | `add_material(local_path=…)` → the Materials tab previews it and returns `dashboard_url` | a local path, always |
 | someone with **no Scivo account** | `publish_page` with the image, or a shared paper figure | both of the above |
 

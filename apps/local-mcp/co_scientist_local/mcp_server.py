@@ -1638,6 +1638,18 @@ def build_mcp(state: State) -> FastMCP:
             state, pub_id, collection=collection, doc_id=doc_id, data=data)
 
     @mcp.tool()
+    def put_page_media(pub_id: str, local_path: str) -> dict[str, Any]:
+        """Store a video (.mp4, .m4v, .webm, .mov; up to 300 MB) under a
+        publication so its page can play it. A picture can sit inside a page's
+        document; a video cannot, so it goes to Storage under the publication
+        and the page streams it: `const url = await scivo.mediaUrl(path)` with
+        the `path` this returns, set as a `<video>` element's `src`.
+
+        The same bytes sent again are not uploaded again (`uploaded: false`).
+        `clear_page_data(pub_id, "media")` removes the records and the files."""
+        return _publications.put_page_media(state, pub_id, local_path=local_path)
+
+    @mcp.tool()
     def list_shared_papers(include_pending: bool = False) -> list[dict[str, Any]]:
         """Papers OTHER accounts have shared with this one, as linked
         co-author invitations — the "Shared with me" list on the dashboard.

@@ -85,6 +85,35 @@ class _FirebaseStorageBlob:
             body = e.read().decode("utf-8", errors="replace")[:300]
             raise RuntimeError(f"Storage upload failed (HTTP {e.code}): {body}") from e
 
+    def upload_from_filename(
+        self, filename: str,
+        content_type: str = "application/octet-stream",
+    ) -> None:
+        """Upload a file from disk, streamed. `upload_from_string` needs the
+        whole body in memory, which a video of a few hundred megabytes is not
+        asked to be; with a length given, urllib sends an open file in blocks.
+        The timeout is per socket operation, not for the whole upload."""
+        encoded = urllib.parse.quote(self._path, safe="")
+        url = (
+            f"https://firebasestorage.googleapis.com/v0/b/{self._bucket}/o"
+            f"?name={encoded}&uploadType=media"
+        )
+        size = os.path.getsize(filename)
+        with open(filename, "rb") as handle:
+            req = urllib.request.Request(
+                url, data=handle, method="POST",
+                headers={
+                    "Authorization": f"Bearer {self._token()}",
+                    "Content-Type": content_type,
+                    "Content-Length": str(size),
+                },
+            )
+            try:
+                urllib.request.urlopen(req, timeout=120).read()
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", errors="replace")[:300]
+                raise RuntimeError(f"Storage upload failed (HTTP {e.code}): {body}") from e
+
     def exists(self) -> bool:
         req = urllib.request.Request(
             self._object_url(), method="GET",
@@ -307,6 +336,10 @@ class FirestoreBackend(Backend):
             # not right for a .pdf either.
             ctype, _ = mimetypes.guess_type(path)
             blob.upload_from_string(content, content_type=ctype or "application/octet-stream")
+
+    def put_blob_file(self, path: str, local_path: str, content_type: str | None = None) -> None:
+        ctype = content_type or mimetypes.guess_type(path)[0] or "application/octet-stream"
+        self._bucket.blob(path).upload_from_filename(local_path, content_type=ctype)
 
     def get_blob(self, path: str) -> bytes | None:
         blob = self._bucket.blob(path)

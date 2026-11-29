@@ -490,6 +490,87 @@ def wait_for_responses(state: State, pub_id: str, *, cursor: str = "",
     return response_watch(state, pub_id, collection).wait(cursor, timeout_s)
 
 
+# What a page may play, by extension: the kinds a browser's own player takes.
+MEDIA_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4",
+               ".webm": "video/webm", ".mov": "video/quicktime"}
+# One file. A clip for a conversation is tens of megabytes; this is where a
+# mistake (a raw capture, a whole episode) is stopped before it is uploaded.
+MEDIA_MAX_BYTES = 300 * 1024 * 1024
+MEDIA_COLLECTION = "media"
+
+
+def _media_prefix(state: State, pub_id: str) -> str:
+    return state.project_path("publications", pub_id, MEDIA_COLLECTION) + "/"
+
+
+def put_page_media(state: State, pub_id: str, *, local_path: str) -> dict:
+    """Store a video under a publication so its page can play it.
+
+    A picture reaches a page inside one of its documents; a video is too big
+    for that by two orders of magnitude. It goes to Storage under the
+    publication — the prefix the page's own token may read and nothing else
+    may — and the page asks its host for a URL to stream it from
+    (`scivo.mediaUrl(path)`).
+
+    Named by its content: the same bytes sent again are not uploaded again,
+    whatever the file is called. Returns `path` relative to the publication —
+    what the page passes to `mediaUrl` — and `uploaded`, False when it was
+    already there."""
+    from pathlib import Path
+    _require(state, pub_id)
+    source = Path(local_path).expanduser()
+    if not source.is_file():
+        raise ValueError(f"no file at {local_path}")
+    suffix = source.suffix.lower()
+    content_type = MEDIA_TYPES.get(suffix)
+    if content_type is None:
+        raise ValueError(
+            f"{source.name}: a page plays {', '.join(sorted(MEDIA_TYPES))} — "
+            f"not {suffix or 'a file with no extension'}")
+    size = source.stat().st_size
+    if size == 0:
+        raise ValueError(f"{source.name} is empty")
+    if size > MEDIA_MAX_BYTES:
+        raise ValueError(
+            f"{source.name} is {_size(size)}; the limit for one file on a page is "
+            f"{_size(MEDIA_MAX_BYTES)}")
+    digest = hashlib.sha256()
+    with source.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    sha = digest.hexdigest()
+    media_id = sha[:32]
+    relative = f"{MEDIA_COLLECTION}/{media_id}{suffix}"
+    blob_path = state.project_path("publications", pub_id, *relative.split("/"))
+    doc_path = state.project_path("publications", pub_id, MEDIA_COLLECTION, media_id)
+    known = state.backend.get_doc(doc_path)
+    uploaded = False
+    # The record says the file is there; Storage is what the page reads.
+    if not (known and known.get("blob_path") == blob_path and _blob_exists(state, blob_path)):
+        state.backend.put_blob_file(blob_path, str(source), content_type)
+        uploaded = True
+    doc = {
+        "media_id": media_id, "path": relative, "blob_path": blob_path,
+        "name": source.name, "content_type": content_type, "size_bytes": size,
+        "sha256": sha, "created_at": (known or {}).get("created_at") or now_iso(),
+    }
+    state.backend.set_doc(doc_path, {**doc, "updated_at": now_iso()})
+    return {**doc, "uploaded": uploaded}
+
+
+def _size(n: int) -> str:
+    return f"{n / (1024 * 1024):.0f} MB" if n >= 1024 * 1024 else f"{max(1, round(n / 1024))} KB"
+
+
+def _blob_exists(state: State, blob_path: str) -> bool:
+    """Whether the blob is in Storage — asked without downloading it where the
+    backend can say (the in-memory one of the tests just looks)."""
+    bucket = getattr(state.backend, "_bucket", None)
+    if bucket is not None:
+        return bool(bucket.blob(blob_path).exists())
+    return state.backend.get_blob(blob_path) is not None
+
+
 def clear_page_data(
     state: State, pub_id: str, *, collection: str, doc_id: str | None = None,
 ) -> dict:
@@ -497,18 +578,31 @@ def clear_page_data(
     collection — items, content, or responses. The owner's reset: a page that
     writes a doc per event accumulates, and the only way to start clean used
     to be a new publication (feedback 3bf2aace3ba0). Passcodes are never
-    touched this way; revoke them."""
+    touched this way; revoke them.
+
+    A record of the `media` collection takes its file with it: records gone
+    and files left is storage nobody can find again. Only a file under this
+    publication's own `media/` — a record is a document anyone with the
+    project can write, and what it names is not trusted further than that."""
     _require(state, pub_id)
     if collection in ("passcodes",):
         raise ValueError("passcodes are not page data; use revoke_passcode")
     base = state.project_path("publications", pub_id, collection)
-    if doc_id is not None:
+    prefix = _media_prefix(state, pub_id)
+
+    def drop(doc_id: str) -> tuple[bool, bool]:
+        blob = ""
+        if collection == MEDIA_COLLECTION:
+            blob = str((state.backend.get_doc(f"{base}/{doc_id}") or {}).get("blob_path") or "")
         ok = state.backend.delete_doc(f"{base}/{doc_id}")
-        return {"collection": collection, "deleted": 1 if ok else 0, "doc_ids": [doc_id] if ok else []}
-    ids = [d for d, _ in state.backend.list_collection(base)]
-    for d in ids:
-        state.backend.delete_doc(f"{base}/{d}")
-    return {"collection": collection, "deleted": len(ids), "doc_ids": ids}
+        gone = bool(ok and blob.startswith(prefix) and state.backend.delete_blob(blob))
+        return bool(ok), gone
+
+    ids = [doc_id] if doc_id is not None else [d for d, _ in state.backend.list_collection(base)]
+    done = [(d, *drop(d)) for d in ids]
+    deleted = [d for d, ok, _ in done if ok]
+    return {"collection": collection, "deleted": len(deleted), "doc_ids": deleted,
+            "blobs_deleted": sum(1 for _, _, gone in done if gone)}
 
 
 def put_page_data(

@@ -10,7 +10,7 @@ only) and refers the agent here on every session start.
 """
 from __future__ import annotations
 
-GUIDE_VERSION = "2026-11-26"
+GUIDE_VERSION = "2026-11-29"
 
 
 def installed_skills_block(inv: dict | None) -> str:
@@ -391,6 +391,7 @@ await window.scivo.list("responses")   // THIS reviewer's answers only
 const stop = window.scivo.subscribe("content", rows => render(rows))   // live; returns unsubscribe
 window.scivo.subscribeDoc("content", "head", doc => …)                 // one document, live
 window.scivo.reviewer   // the label of the passcode used
+await window.scivo.mediaUrl(path)   // a URL to stream a video stored with put_page_media
 ```
 
 `subscribe` is the live form of `list` (same reviewer scoping); a page that
@@ -437,6 +438,14 @@ the measurement, and it is worthless if one can read the other.
 
 Write the items with `put_page_data(pub_id, collection="items", …)`; read
 everyone's answers, from the owner side, with `list_responses(pub_id)`.
+
+**A video the page plays** is stored with `put_page_media(pub_id, local_path)`
+(.mp4, .m4v, .webm, .mov; 300 MB a file). A picture can sit in one of the
+page's documents as a data URL; a video is too big for a document by two
+orders of magnitude, so it goes to Storage under the publication and the page
+streams it: `video.src = await window.scivo.mediaUrl(path)`, with the `path`
+the tool returned. The URL carries a token — put it in the player, do not
+print it. `clear_page_data(pub_id, "media")` removes the records and the files.
 
 **Issue one passcode per person** (`add_passcode(pub_id, label="Reviewer A")`).
 The label rides in their token and the rules require every response to carry it,

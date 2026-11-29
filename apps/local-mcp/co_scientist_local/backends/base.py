@@ -100,6 +100,11 @@ class Backend(Protocol):
         """Create-or-replace the blob at `path`."""
         ...
 
+    def put_blob_file(self, path: str, local_path: str, content_type: str | None = None) -> None:
+        """Create-or-replace the blob at `path` from a file on disk, without
+        holding the file in memory — a video is hundreds of megabytes."""
+        ...
+
     def get_blob(self, path: str) -> bytes | None:
         """Return blob bytes at `path` or None if it does not exist."""
         ...
