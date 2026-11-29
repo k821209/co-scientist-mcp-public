@@ -1,12 +1,13 @@
 ---
 name: show-image
-description: Put an image you produced in front of the user — a render, a screenshot, a plot — on whichever surface they are actually watching (terminal, the Scivo web chat, the dashboard). Use when the user says "show me," "보여줘," "띄워줘," right after generating or fetching an image, or when an image you referenced came out as a broken link or plain text.
+description: Put an image or a video clip you produced in front of the user — a render, a screenshot, a plot, an .mp4 — on whichever surface they are actually watching (terminal, the Scivo web chat, the dashboard). Use when the user says "show me," "보여줘," "띄워줘," "영상 보여줘," right after generating or fetching an image or a clip, or when one you referenced came out as a broken link or plain text.
 ---
 
 # /show-image
 
-**Triggers:** "show me the render," "보여줘," "이미지 띄워줘," and — without
-being asked — immediately after you produce an image the user is waiting on.
+**Triggers:** "show me the render," "보여줘," "이미지 띄워줘," "영상 보여줘,"
+and — without being asked — immediately after you produce an image or a clip
+the user is waiting on.
 
 ## The one question this skill answers
 
@@ -41,6 +42,12 @@ things to know, both of which you will otherwise hit:
   reply carries a `[name: 2048 KB — not inlined for the web view]` note instead
   of the picture: loud, not silent. Re-render smaller, or register it (next
   section) and send the link.
+- **A video is uploaded, not inlined, and does not outlive the session.**
+  `![alt](clip.mp4)` goes to the project's storage under the session's page
+  (the same rule about roots; 300 MB a file) and plays where you wrote it —
+  "uploading video" first, then the player. It is removed when the next
+  session starts on that page, so a clip the user will want tomorrow is
+  registered as well (next section).
 
 ## When it should outlive the message
 
