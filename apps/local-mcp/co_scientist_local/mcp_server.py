@@ -2652,9 +2652,19 @@ def build_mcp(state: State) -> FastMCP:
         return _pipelines.list_pipeline_versions(state, name)
 
     @mcp.tool()
-    def get_pipeline(name: str, version: str | None = None) -> dict[str, Any]:
-        """A pipeline with one version's full graph. Defaults to the latest."""
-        return _pipelines.get_pipeline(state, name, version)
+    def get_pipeline(name: str, version: str | None = None,
+                     verify: bool = False) -> dict[str, Any]:
+        """A pipeline with one version's full graph. Defaults to the latest.
+
+        `verify=True` also looks for the files that version names and answers
+        in `paths`: `found`, `missing`, and `not_checked` — a step on another
+        machine, a repo that is a URL — each with its reason, plus `commit`
+        (the recorded commit against the checkout here: matches, differs,
+        uncommitted, not_recorded). A record is read as the procedure before
+        anything is run, and it returns the same whether the file it names
+        exists or not; ask this before acting on a path in one. "Not checked"
+        is not "found": `paths.note` says which host to look on."""
+        return _pipelines.get_pipeline(state, name, version, verify=verify)
 
     @mcp.tool()
     def delete_pipeline_version(name: str, version: str) -> bool:

@@ -20,6 +20,32 @@ accumulation path, and the seam cannot mismatch. The numbers behind every
 threshold and rule are in the README §4–§6; they were set by a user watching
 the raw chunks, not by a model.
 
+## Before a single shot prompt is written
+
+This skill is HOW a scene is rendered. WHAT a shot prompt says is a separate
+set of rules, and they may live outside this skill: a project's or the user's
+own skill or note for scene scripts and shot prompts. **Look for one and read
+it before writing the first prompt** — the request that brings a session here
+is "make the video", which names no prompt, and a session that entered here
+wrote a dozen prompts without ever opening the rules written for them
+(feedback 538c7217b8a1). With none to find, the configs below and README
+§4–§6 are the baseline.
+
+Three things one project measured on this pipe (124-frame chunks, four seeds,
+everything else fixed), which hold whatever the house rules are:
+
+- **A list of things to leave out puts them in.** "No channel logo, no map
+  overlay, no ticker" made the background artifacts ten times worse than the
+  plain prompt, and drew the very things named — a full-screen map, invented
+  station logos. Describe the background that should be there, completely.
+- **A genre word brings its furniture.** Logos, tickers and dot-matrix walls
+  are the model drawing a newsroom because the prompt said newsroom, and more
+  of them the longer the chunk. Leaving the word out, or describing the room
+  instead, removed most of them.
+- **Some seeds are not fixed by any prompt.** One produced the same artifact
+  under every wording tried. That is what the check's retry with a new seed
+  is for; do not keep rewriting the prompt against it.
+
 ## The boundary — agent vs script
 
 The script runs on the GPU machine and **cannot reach the MCP**. So the

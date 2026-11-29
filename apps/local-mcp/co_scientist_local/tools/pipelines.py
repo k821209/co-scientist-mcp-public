@@ -390,7 +390,10 @@ def register_pipeline_version(
     _sync_public(state, pid)      # no-op unless published
     # In the reply, not in the record: it is said once, to whoever just wrote
     # the parameters down.
-    return {**doc, "enforcement": enforcement(params, doc["params"])}
+    # `paths` likewise: whether the files this version names are on this disk
+    # is a fact about today and this machine, not part of the version.
+    return {**doc, "enforcement": enforcement(params, doc["params"]),
+            "paths": _paths(state, state.backend.get_doc(_pipeline_path(state, pid)) or {}, doc)}
 
 
 def _one_line(text: str | None, limit: int = 110) -> str:
@@ -496,7 +499,10 @@ def list_pipeline_versions(state: State, name: str) -> list[dict]:
     return rows
 
 
-def get_pipeline(state: State, name: str, version: str | None = None) -> dict:
+def get_pipeline(state: State, name: str, version: str | None = None, *,
+                 verify: bool = False) -> dict:
+    """A pipeline with one version's graph. With `verify`, also whether the
+    files that version names are on this machine — see `pipeline_paths`."""
     pid = _norm(name)
     doc = state.backend.get_doc(_pipeline_path(state, pid))
     if doc is None:
@@ -511,7 +517,21 @@ def get_pipeline(state: State, name: str, version: str | None = None) -> dict:
         current = state.backend.get_doc(_version_path(state, pid, vkey))
         if current is None:
             raise NotFound(f"version {version!r} of {pid!r} not found")
-    return {**doc, "versions": [v["version"] for v in versions], "current": current}
+    out = {**doc, "versions": [v["version"] for v in versions], "current": current}
+    if verify:
+        out["paths"] = _paths(state, doc, current)
+    return out
+
+
+def _paths(state: State, pipeline: dict, version: dict | None) -> dict | None:
+    """Whether the files a version names are on this machine (pipeline_paths),
+    with the registry's own names for this machine counted as this machine."""
+    from . import pipeline_paths, servers
+    try:
+        names = pipeline_paths.also_called(servers.list_servers(state, active_only=False))
+    except Exception:  # noqa: BLE001 — an unreadable registry costs the aliases, not the check
+        names = set()
+    return pipeline_paths.check(pipeline, version, names)
 
 
 def for_run(state: State, pipeline: str | None, version: str | None = None) -> dict:

@@ -224,6 +224,20 @@ project you run it in, and per-project copies would drift.
   sentence and nothing stops the run that breaks it — make the guard, or know
   that there is none. A `check` is text: nothing here runs it. One that came
   with an IMPORTED pipeline is a stranger's shell command — read it first.
+- **A file a step names is looked for, and the answer has three values.** The
+  reply's `paths` — and `get_pipeline(name, verify=True)` for a version
+  already registered — says of each file a `tool` names: `found` (and where),
+  `missing` (looked for under `repo`, not there, with the nearest name that
+  is), or `not_checked` with the reason — the step runs on another machine,
+  the repo is a URL, there is no repo. **Not checked is not found**: most
+  steps of a real registry run on a machine other than the one asking, so a
+  record can come back with nothing missing because none of it could be seen.
+  `paths.note` names the host; look there before acting on such a path.
+  `paths.commit` is the same for the code itself: the recorded `commit`
+  against the checkout — `matches`, `differs`, `uncommitted` (changes no
+  commit holds, one `git checkout` from gone) or `not_recorded`, with the
+  commit to pass. Write `host=` on each step and a `repo` that is a path:
+  both are what make a record checkable.
 - An edge naming an undeclared process is REJECTED, not dropped — a missing edge
   would leave a graph that looks complete and is not. A cycle is rejected with
   the processes named.
