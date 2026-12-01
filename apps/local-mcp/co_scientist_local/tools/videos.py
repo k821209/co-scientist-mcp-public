@@ -141,6 +141,15 @@ def list_videos(state: State) -> list[dict]:
             row["join_requested"] = bool(row.get("join_requested_at"))
             row["render_requested"] = bool(row.get("render_requested_at"))
             row["render_go"] = sorted(int(c["n"]) for c in chunks if c.get("render"))
+            # GO on and nothing made: the rows waiting on whoever reads this.
+            # `render_go` alone lists finished rows too — GO is not turned
+            # off by generating — and says nothing about who acts.
+            waiting = sorted(int(c["n"]) for c in chunks if what_next(c)[1].startswith("NOT GENERATED YET"))
+            row["render_waiting"] = waiting
+            row["render_note"] = (
+                f"Rows {waiting}: GO is on and there is no file. " + _NOBODY_ELSE +
+                "YOU generate them — list_video_chunks(video_id) says how in each row's `next`."
+            ) if waiting else None
         vids.append(row)
     vids.sort(key=lambda v: v.get("created_at") or "", reverse=True)
     return vids
@@ -364,6 +373,73 @@ def extract_last_frame(video_file: pathlib.Path, out_png: pathlib.Path, _runner=
     return code == 0 and out_png.is_file()
 
 
+# Said once per row that needs it. A model with no guide in front of it took
+# "render: true" for a job in progress and waited fifteen minutes for a queue
+# that does not exist (feedback 3fbf93a83278).
+_NOBODY_ELSE = ("Nothing in this system generates a row — no queue, no worker, no background job. ")
+
+
+def what_next(row: dict) -> tuple[str, str]:
+    """(`file_state`, `next`) for a chunk row: whether it has a video file, and
+    in one plain paragraph what it needs and FROM WHOM.
+
+    The three fields a reader has — `render`, `status`, `blob_path` — each read
+    as "fine, in progress" of a row nobody has started: `render` is a verb,
+    "ok" is the stored default, and a null path is "not yet" as easily as
+    "never". None of them says who is to act. This does, worst case first, and
+    it is written for a reader who has only the row.
+
+    GO (`render`) stays on after a row is generated — nothing turns it off —
+    so "GO on" is only an instruction for a row with no file, or one the user
+    marked `regenerate`. Read as an instruction everywhere, it would have a
+    model remake a finished row every time it looked.
+    """
+    n = int(row.get("n") or 0)
+    has, go = bool(row.get("blob_path")), bool(row.get("render"))
+    redo = row.get("status") == "regenerate"
+    version = int(row.get("version") or 0)
+    if not has and go:
+        return "no_file", (
+            f"NOT GENERATED YET. `render: true` is GO — the user's PERMISSION to generate row {n}, "
+            "not a job that is running. " + _NOBODY_ELSE +
+            "YOU run the generator for this row now, then register the result with "
+            "add_video_chunk(video_id, n, prompt, local_path=<the file>). "
+            "Do not tell the user it has started until your generator command is actually running.")
+    if not has:
+        return "no_file", (
+            f"No video file, and GO is off. Do not generate row {n}. Wait for the user to turn GO on "
+            "in the Video tab, or to say so in chat.")
+    if redo and go:
+        return "has_file", (
+            f"HAS A FILE (version {version}) that the user marked `regenerate`, and GO is on: remake it. "
+            + _NOBODY_ELSE + "YOU run the generator and register the new file with add_video_chunk "
+            f"(it becomes version {version + 1}).")
+    if redo:
+        return "has_file", (
+            f"HAS A FILE (version {version}) that the user marked `regenerate`, but GO is off. "
+            "Wait for GO before remaking it.")
+    if go:
+        return "has_file", (
+            f"HAS A FILE (version {version}). GO is still on because generating does not turn it off "
+            "— it does not mean this row is waiting. Remake it only if the user asks.")
+    return "has_file", f"HAS A FILE (version {version}). Nothing to do unless the user asks."
+
+
+def _told(row: dict) -> dict:
+    """A chunk row as an agent is shown it: what it needs first, then the row.
+
+    `status` is the user's verdict on the FILE. Of a row with no file, the
+    stored default "ok" is nobody's verdict and reads as "all is well", so it
+    is shown as None there; a status somebody set is shown as set.
+    """
+    file_state, said = what_next(row)
+    out = {"n": row.get("n"), "file_state": file_state, "next": said,
+           **{k: v for k, v in row.items() if k != "n"}}
+    if file_state == "no_file" and out.get("status") == "ok":
+        out["status"] = None
+    return out
+
+
 def add_video_chunk(
     state: State, video_id: str, n: int, *, prompt: str,
     local_path: str | None = None, continuous: bool = True,
@@ -482,7 +558,8 @@ def add_video_chunk(
     }
     state.backend.set_doc(path, doc)
     video = state.backend.get_doc(_video_path(state, video_id)) or {}
-    return {"video_id": video_id, **doc, "join": join_state(video, list_video_chunks(state, video_id))}
+    return {**_told(doc), "video_id": video_id,
+            "join": join_state(video, list_video_chunks(state, video_id))}
 
 
 def update_video_chunk(
@@ -519,7 +596,7 @@ def update_video_chunk(
         allowed["continuous"] = bool(allowed["continuous"])
     allowed["updated_at"] = now_iso()
     state.backend.update_doc(path, allowed)
-    return state.backend.get_doc(path)
+    return _told(state.backend.get_doc(path))
 
 
 _CHUNK_IMAGE_WHICH = ("start", "first", "last", "tail")
@@ -616,8 +693,11 @@ def list_video_chunks(
             prev_last, prev_source = r["last_frame_blob"], "previous_actual_last_frame"
         else:
             prev_last, prev_source = r.get("last_image_blob"), "previous_keyframe"
+    # What each row needs, and from whom — first in the row, and kept when the
+    # row is narrowed: it is what a narrowed read ("which rows have GO?") is for.
+    rows = [_told(r) for r in rows]
     if fields:
-        keep = set(fields) | {"n"}
+        keep = set(fields) | {"n", "file_state", "next"}
         rows = [{k: v for k, v in r.items() if k in keep} for r in rows]
     return rows
 

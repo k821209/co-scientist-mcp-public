@@ -967,9 +967,11 @@ def kill_remote_job(
                 "ended it."),
         }
 
+    from ..version_check import CLIENT_ID
     fin = mark_run_finished(
         state, paper_slug, analysis_name, run_key,
         exit_code=-1, notes="[killed]",
+        by=CLIENT_ID,                # whoever killed it knows it ended
     )
     return {
         "run_key": run_key, "host": host, "pid": pid,
@@ -1183,6 +1185,11 @@ def wait_for_run(
     while True:
         out = _state_once(state, slug, analysis, run_key)
         waited = _t.monotonic() - started
+        if out["state"] == "finished":
+            # The caller has now been told. Without this the same session was
+            # woken a moment later by `run_notices` to hear it again.
+            from .runs import note_told
+            note_told(state, slug, analysis, run_key)
         if out["state"] != "running" or waited >= limit:
             out["waited_s"] = round(waited, 1)
             if out["state"] == "running" and limit:

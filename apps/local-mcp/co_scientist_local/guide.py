@@ -10,7 +10,7 @@ only) and refers the agent here on every session start.
 """
 from __future__ import annotations
 
-GUIDE_VERSION = "2026-11-29"
+GUIDE_VERSION = "2026-12-01"
 
 
 def installed_skills_block(inv: dict | None) -> str:
@@ -1556,7 +1556,11 @@ _VIDEO_GUIDE = """- `/video-harness` — for VIDEO projects: raw recording → p
      and attach the PNGs the same way — no retry, no asking, no stop.
   4. Tell the user the keyframes are in the Video tab and **stop**. They judge
      each row and turn GO (`render`) on. Do not generate; do not poll.
-  5. When told, `list_video_chunks` → generate ONLY rows with `render` true,
+  5. When told, `list_video_chunks` → each row's `next` says what it needs
+     and from whom; generate ONLY rows with `render` true. **GO is a
+     permission, not a job**: nothing in this system generates a row, so a
+     row with GO on and no file is waiting for you, however long you wait
+     for it. Then
      register each file with `add_video_chunk(n, prompt, local_path, metrics,
      seed)`; a regeneration is the same call (version + 1). In a video with
      keyframes, a file is taken only for a row with GO on or with

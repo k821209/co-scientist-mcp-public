@@ -3381,6 +3381,8 @@ def build_mcp(state: State) -> FastMCP:
         return _runs.mark_run_finished(
             state, slug, analysis, run_key, exit_code=exit_code, notes=notes,
             finished_at=finished_at,
+            # The session's own call: it knows, and is not told again.
+            by=_runs.CLIENT_ID,
         )
 
     @mcp.tool()
@@ -4388,7 +4390,16 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
     def list_video_chunks(
         video_id: str, fields: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """The video's chunks in order, each with `open_comments`, its boundary
+        """The video's chunks in order. READ EACH ROW'S `next` FIRST: it says
+        in plain words whether the row has a video file (`file_state`) and
+        what it needs FROM WHOM. `render: true` is GO — the user's permission
+        to generate a row — NOT a job in progress: nothing here generates a
+        row, there is no queue and no worker, and a row with GO on and no
+        file is waiting for YOU to run the generator and register the file
+        with `add_video_chunk(local_path=)`. `status` is the user's verdict
+        on the file and is null while there is none.
+
+        Each row also has `open_comments`, its boundary
         images (`first_image_blob`, `last_image_blob`, and `last_frame_blob`
         = the frame its FILE actually ends on, extracted on registration),
         `first_image_effective` = what a continuous chunk starts from: the

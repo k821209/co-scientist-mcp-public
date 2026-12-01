@@ -289,6 +289,9 @@ def record_analysis_run(
         # ecba6396d9b4). The MCP process is the session, so its id is the
         # address. Not a secret and not an identity check: a label.
         "client_id": CLIENT_ID,
+        # WHO ALREADY KNOWS it finished (see `run_notices`). A row recorded
+        # with its finish time is one this client is telling US about.
+        **({"told_to": [CLIENT_ID]} if finished_at else {}),
         **made_by,
     }
     state.backend.set_doc(_run_path(state, slug, analysis, run_key), doc)
@@ -461,12 +464,18 @@ def mark_run_finished(
     exit_code: int,
     finished_at: str | None = None,
     notes: str | None = None,
+    by: str | None = None,
 ) -> dict:
     """Stamp finished_at + exit_code on a run; optionally append notes.
 
     `finished_at` takes the run's real finish time — pass it when closing a
     row for work that ended earlier, so the staleness check compares against
     when output actually appeared rather than when the bookkeeping happened.
+
+    `by` is the client whose own call this is — the session closing a row by
+    hand. It is then not told, a moment later, that the run finished (see
+    `run_notices`). Every close made FOR a session — the poll, the sweep, the
+    reaper — leaves it out, and is news.
     """
     analysis = _ensure_analysis(state, slug, analysis)
     finished_at = historical_stamp(finished_at, "finished_at")
@@ -484,6 +493,10 @@ def mark_run_finished(
             fields["finished_at"] = finished_at
     else:
         fields = {"finished_at": finished_at or now_iso(), "exit_code": exit_code}
+        if by:
+            # Only on the close itself: a later correction by someone else
+            # does not make the launching session any better informed.
+            fields["told_to"] = sorted({*(existing.get("told_to") or []), by})
     if notes:
         prior = existing.get("notes") or ""
         fields["notes"] = (prior + " " + notes).strip()
@@ -603,6 +616,22 @@ GONE_NOTE = ("the process is gone; nothing recorded an exit status, so read "
              "the difference between a lost status and a job that never ran")
 
 
+def note_told(state: State, slug: str, analysis: str, run_key: str,
+              client_id: str | None = None) -> None:
+    """Record that this client has been told the run finished — it asked
+    (`wait_for_run`) and was answered — so `run_notices` does not say it again.
+    Never raises: a note that cannot be written costs one repeated notice."""
+    try:
+        analysis = _ensure_analysis(state, slug, analysis)
+        path = _run_path(state, slug, analysis, run_key)
+        row = state.backend.get_doc(path)
+        who = client_id or CLIENT_ID
+        if row and who not in (row.get("told_to") or []):
+            state.backend.update_doc(path, {"told_to": sorted({*(row.get("told_to") or []), who})})
+    except Exception:  # noqa: BLE001
+        return
+
+
 def run_notices(state: State, *, since: str | None = None,
                 client_id: str | None = None,
                 analyses: list | None = None) -> dict:
@@ -622,6 +651,23 @@ def run_notices(state: State, *, since: str | None = None,
 
     `still_open` is here so a caller can stop polling: no open runs of its own
     means nothing to wait for, and the cheapest poll is the one not made.
+
+    **A notice is news, or it is not sent.** Two kinds of row never are:
+
+    - a row with no `pid` — a record of work that ran under nobody's watch
+      (back-filled after the fact). Nothing was running, so nothing finished,
+      and it is not something to wait for either: such rows are counted in
+      `open_without_pid`, not in `still_open`, which kept a watcher polling
+      every thirty seconds for a process that did not exist;
+    - a row this client has already been told about (`told_to`): it closed
+      the row itself, recorded it already finished, or asked `wait_for_run`
+      and was answered.
+
+    Both used to be announced. A session that back-filled a finished job and
+    closed the row at once — what the guide tells it to do — was woken a
+    moment later with "run … finished — pick the work back up", three times
+    in one session, with nothing to pick up (feedback bcad809fa840). A model
+    that tracks less would have re-run the job, or reported on one.
 
     `analyses` is `[[slug, analysis], ...]` — where the caller's runs ARE. With
     it, only those analyses are read, and in each only the runs carrying this
@@ -655,12 +701,19 @@ def run_notices(state: State, *, since: str | None = None,
         rows = [row for slug, name in _analyses.iter_analyses(state)
                 for row in list_analysis_runs(state, slug, name)]
         scope = "project"
+    open_without_pid = 0
     for row in rows:
         if row.get("client_id") != who:
             continue
         when = row.get("finished_at")
+        watched = bool(row.get("pid"))
         if not when:
-            still_open += 1
+            if watched:
+                still_open += 1
+            else:
+                open_without_pid += 1
+            continue
+        if not watched or who in (row.get("told_to") or []):
             continue
         if since and str(when) <= str(since):
             continue
@@ -678,7 +731,9 @@ def run_notices(state: State, *, since: str | None = None,
         closed.append(notice)
     closed.sort(key=lambda n: str(n.get("finished_at") or ""))
     return {"client_id": who, "now": now_iso(), "scope": scope,
-            "closed": closed, "still_open": still_open}
+            "closed": closed, "still_open": still_open,
+            # Open, and nothing will close them but whoever recorded them.
+            "open_without_pid": open_without_pid}
 
 
 def reap_local_run(state: State, slug: str, analysis: str, run_key: str) -> dict:
