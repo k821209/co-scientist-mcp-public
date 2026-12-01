@@ -6,6 +6,7 @@ keys with the given prefix and exactly one more path segment.
 from __future__ import annotations
 
 import copy
+import threading
 
 from .base import Backend, NotFound
 
@@ -42,6 +43,10 @@ class InMemoryBackend(Backend):
         self._docs: dict[str, dict] = {}
         self._blobs: dict[str, bytes] = {}
         self._watches: list["_MemoryWatch"] = []
+        # How many times each doc has been written: what `swap_doc` compares to
+        # know that somebody wrote between its read and its write.
+        self._written: dict[str, int] = {}
+        self._commit = threading.Lock()
 
     # --- documents -----------------------------------------------------------
 
@@ -56,6 +61,7 @@ class InMemoryBackend(Backend):
             raise ValueError(f"doc path must have even segments: {path!r}")
         kind = "MODIFIED" if path in self._docs else "ADDED"
         self._docs[path] = copy.deepcopy(data)
+        self._written[path] = self._written.get(path, 0) + 1
         self._tell(path, kind)
 
     def update_doc(self, path: str, fields: dict) -> None:
@@ -63,13 +69,34 @@ class InMemoryBackend(Backend):
         if existing is None:
             raise NotFound(f"doc not found: {path!r}")
         existing.update(copy.deepcopy(fields))
+        self._written[path] = self._written.get(path, 0) + 1
         self._tell(path, "MODIFIED")
 
     def delete_doc(self, path: str) -> bool:
         existed = self._docs.pop(path, None) is not None
         if existed:
+            self._written[path] = self._written.get(path, 0) + 1
             self._tell(path, "REMOVED")
         return existed
+
+    # The real store runs the change inside a transaction and retries it when
+    # the document moved; this does the same thing the same way, so that a test
+    # can put a second writer between the read and the write.
+    SWAP_ATTEMPTS = 5
+
+    def swap_doc(self, path: str, change) -> dict | None:
+        for _ in range(self.SWAP_ATTEMPTS):
+            before = self._written.get(path, 0)
+            new = change(self.get_doc(path))
+            if new is None:
+                return None
+            with self._commit:
+                if self._written.get(path, 0) == before:
+                    self.set_doc(path, new)
+                    return copy.deepcopy(new)
+        raise RuntimeError(
+            f"{path} kept changing: it was written by someone else during each "
+            f"of {self.SWAP_ATTEMPTS} attempts, and nothing was written here.")
 
     # --- being told ----------------------------------------------------------
 

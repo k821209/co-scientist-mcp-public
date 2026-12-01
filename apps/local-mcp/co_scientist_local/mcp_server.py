@@ -277,14 +277,25 @@ def build_mcp(state: State) -> FastMCP:
         Use for knowledge NOT recoverable from papers/reviews/figures —
         e.g. a user writing preference, a decision and its reason, an
         approach that was tried and rejected, a domain gotcha.
+        Safe beside other sessions and the dashboard: nothing already there
+        is touched, and it needs no read first.
         """
         return _memory.append_project_memory(state, note)
 
     @mcp.tool()
     def update_project_memory(content: str) -> dict[str, Any]:
         """Replace the whole project-memory markdown document. Use when
-        reorganizing or pruning; for a single new fact prefer
+        reorganizing or pruning; for a single new fact use
         append_project_memory.
+
+        REFUSED, with nothing written, unless what is stored is still the text
+        this session last read (from get_project_memory, or the reply of an
+        append or an update). Another session or the user in the dashboard may
+        have written since — the text in a session-start briefing can be hours
+        old — and a replacement made from the older copy would erase that.
+        The error starts "NOT WRITTEN" and names what would have been lost:
+        call get_project_memory, make the change to the text it returns, and
+        send that. Sending the same text again is refused again.
         """
         return _memory.update_project_memory(state, content)
 
@@ -300,7 +311,10 @@ def build_mcp(state: State) -> FastMCP:
 
     @mcp.tool()
     def update_project_skills(content: str) -> dict[str, Any]:
-        """Replace the whole project-skills markdown document."""
+        """Replace the whole project-skills markdown document — the user's
+        playbook. Refused, with nothing written, unless what is stored is
+        still the text this session last read with get_project_skills: the
+        same rule as update_project_memory."""
         return _memory.update_project_skills(state, content)
 
     # ─── project to-dos & activity timeline ──────────────────────────────────

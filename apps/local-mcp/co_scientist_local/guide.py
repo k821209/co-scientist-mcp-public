@@ -1141,6 +1141,11 @@ It is the **source of truth for soft project knowledge**.
 - **Read** it at session start (step 2 above) — standing context.
 - **Record** new durable facts with `append_project_memory(note)`;
   reorganize/prune with `update_project_memory(content)`.
+- **Other sessions and the user write it too.** An append never removes
+  anything. A whole replacement is refused ("NOT WRITTEN: …") when the stored
+  text is no longer what this session last read — read it again with
+  `get_project_memory()` and make the change to THAT text; the copy in a
+  session-start briefing may be hours old.
 
 WHAT belongs here: the user's writing preferences, decisions taken and
 why, approaches tried and rejected, domain gotchas, target-journal

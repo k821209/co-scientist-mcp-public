@@ -51,6 +51,22 @@ class Backend(Protocol):
         """Merge `fields` into the existing doc at `path`. Raises NotFound."""
         ...
 
+    def swap_doc(self, path: str, change) -> dict | None:
+        """Read the doc at `path` and write what `change(doc)` returns, as ONE
+        step: if the document is written by anyone else in between, `change`
+        is run again on what is there now. `change` gets the doc (None if
+        absent) and returns the whole new doc, or None to write nothing; what
+        it raises comes out and nothing is written. It can run more than once,
+        so it must not do anything but compute. Returns what was written.
+
+        For a document that is REPLACED from its previous contents — a text
+        that is appended to, a counter. `get_doc` then `set_doc` is two steps,
+        and whoever does the second last erases the other: two sessions
+        appending 15 notes each to the project memory left 15 of the 30, with
+        every call returning as if it had worked (measured on real Firestore,
+        2026-12-01)."""
+        ...
+
     def delete_doc(self, path: str) -> bool:
         """Delete the doc at `path`. Returns True if it existed."""
         ...

@@ -298,6 +298,55 @@ class FirestoreBackend(Backend):
         ref.delete(timeout=_FS_TIMEOUT)
         return True
 
+    # Read, compute, then write ON CONDITION that the document is still the
+    # version that was read (its `update_time`), or still absent — and take it
+    # again from the read when it is not. This is what the web SDK does for a
+    # transaction. The server kind (`db.transaction()`) is not available here:
+    # with a user's token, BeginTransaction is refused by the security rules
+    # ("403 Missing or insufficient permissions", seen 2026-12-01), which a
+    # test on the in-memory backend cannot show.
+    SWAP_ATTEMPTS = 12
+
+    def swap_doc(self, path: str, change) -> dict | None:
+        import random
+        import time
+
+        from google.api_core import exceptions as gax_exc
+        from google.cloud import firestore as gcf
+        from google.cloud.firestore_v1.field_path import FieldPath
+
+        ref = self._db.document(path)
+        lost: BaseException | None = None
+        for attempt in range(self.SWAP_ATTEMPTS):
+            snap = ref.get(timeout=_FS_TIMEOUT)
+            old = snap.to_dict() if snap.exists else None
+            new = change(old)                # what it raises comes out as it is
+            if new is None:
+                return None
+            try:
+                if old is None:
+                    ref.create(new, timeout=_FS_TIMEOUT)
+                else:
+                    # `update` with every field named, and the ones that are
+                    # gone deleted, is a replacement that can carry a
+                    # precondition; `set` cannot.
+                    fields = {FieldPath(k).to_api_repr(): v for k, v in new.items()}
+                    fields.update({FieldPath(k).to_api_repr(): gcf.DELETE_FIELD
+                                   for k in old if k not in new})
+                    ref.update(
+                        fields,
+                        option=self._db.write_option(last_update_time=snap.update_time),
+                        timeout=_FS_TIMEOUT)
+                return new
+            except (gax_exc.FailedPrecondition, gax_exc.Conflict, gax_exc.NotFound) as exc:
+                # Written, created or deleted by someone else since the read.
+                lost = exc
+                time.sleep(random.uniform(0.02, 0.12) * (attempt + 1))
+        raise RuntimeError(
+            f"{path} kept changing: it was written by someone else during each "
+            f"of {self.SWAP_ATTEMPTS} attempts, and nothing was written here."
+        ) from lost
+
     def list_collection(self, path: str) -> list[tuple[str, dict]]:
         col = self._db.collection(path)
         out: list[tuple[str, dict]] = []

@@ -13,7 +13,7 @@ path construction — that's what project_path() is for.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable
 
 from .backends import Backend
@@ -44,6 +44,10 @@ class State:
     # share is addressed to a uid and /exchange_share_token refuses a bearer
     # that cannot show it is that person.
     get_id_token: "Callable[[], str] | None" = None
+    # The text of each whole-document note (project memory, playbook) as THIS
+    # process last read it, by doc path. A replacement is refused when what is
+    # stored is no longer that text — see tools/memory.py.
+    read_copies: dict = field(default_factory=dict)
 
     def project_path(self, *parts: str) -> str:
         """Build a path rooted at the active project.
