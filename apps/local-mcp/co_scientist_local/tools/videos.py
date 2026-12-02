@@ -433,11 +433,36 @@ def _told(row: dict) -> dict:
     is shown as None there; a status somebody set is shown as set.
     """
     file_state, said = what_next(row)
+    rest = {k: v for k, v in row.items() if k not in ("n", "blob_note")}
     out = {"n": row.get("n"), "file_state": file_state, "next": said,
-           **{k: v for k, v in row.items() if k != "n"}}
+           **({"blob_note": BLOB_NOTE} if _names_stored_file(rest) else {}), **rest}
     if file_state == "no_file" and out.get("status") == "ok":
         out["status"] = None
     return out
+
+
+# A storage key has no scheme and no leading slash — "projects/<pid>/videos/…"
+# — so it reads as a path under the working directory, and a session went
+# looking for it with `ls` and `find` three times, one call after it had
+# fetched the same image (feedback 3cac7167adcc). Said beside the value, on
+# any row that carries one; which values those are is read off the values
+# themselves, so a field added later is covered without being listed here.
+BLOB_NOTE = ("Values starting `projects/…` are keys in cloud storage, NOT paths on this machine — "
+             "`ls` finds nothing. An image is fetched with get_video_chunk_image(video_id, n, "
+             "which=…), which writes a local file and returns its `path`.")
+
+
+def _narrowed(row: dict, fields: set) -> dict:
+    """The row cut down to `fields` — with what it needs still first, and the
+    storage note only if a stored file is among what is left."""
+    first = ("n", "file_state", "next", "blob_note")
+    kept = {k: v for k, v in row.items() if k in fields and k not in first}
+    note = {"blob_note": BLOB_NOTE} if _names_stored_file(kept) else {}
+    return {"n": row.get("n"), "file_state": row.get("file_state"), "next": row.get("next"), **note, **kept}
+
+
+def _names_stored_file(row: dict) -> bool:
+    return any(isinstance(v, str) and v.startswith("projects/") for v in row.values())
 
 
 def add_video_chunk(
@@ -638,10 +663,16 @@ def get_video_chunk_image(
             else pathlib.Path(dest_dir).expanduser() / f"{video_id}-{n:03d}.{which}.{ext}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
-    return {"video_id": video_id, "n": n, "which": which, "blob_path": blob,
+    # The local file first: it is what the caller asked for, and the key
+    # beside it was read as a second place to look.
+    return {"path": str(dest), "bytes": len(data),
+            "video_id": video_id, "n": n, "which": which,
             "source": row.get("first_image_source") if which == "start" else which,
             "from_chunk": row.get("first_image_from") if which == "start" else n,
-            "path": str(dest), "bytes": len(data), "updated_at": row.get("updated_at")}
+            "blob_path": blob,
+            "blob_note": "`path` is the file on this machine. `blob_path` is where it is kept in cloud "
+                         "storage — not a local path, nothing to look for.",
+            "updated_at": row.get("updated_at")}
 
 
 def delete_video_chunk(state: State, video_id: str, n: int) -> bool:
@@ -697,8 +728,7 @@ def list_video_chunks(
     # row is narrowed: it is what a narrowed read ("which rows have GO?") is for.
     rows = [_told(r) for r in rows]
     if fields:
-        keep = set(fields) | {"n", "file_state", "next"}
-        rows = [{k: v for k, v in r.items() if k in keep} for r in rows]
+        rows = [_narrowed(r, set(fields)) for r in rows]
     return rows
 
 

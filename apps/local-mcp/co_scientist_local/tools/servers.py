@@ -14,6 +14,8 @@ user's laptop — they never touch Firestore.
 """
 from __future__ import annotations
 
+import re
+
 from ..backends.base import NotFound
 from ..state import State
 from ..util import now_iso
@@ -38,6 +40,118 @@ def _env_path(state: State, alias: str, env_name: str) -> str:
 _VALID_ENV_TYPES = {"conda", "venv", "module"}
 
 
+# ─── one machine, several entries ────────────────────────────────────────────
+#
+# The registry is keyed by alias, and nothing said that two aliases were one
+# machine: 11 active entries for 8 machines (feedback 877d7bf59165). Entries
+# for one machine disagreed with each other, and what had been measured there
+# was split between them. Sameness is worked out here on every read — from
+# the address each entry gives, and from what the entry was declared to be —
+# so it is never something a second copy can get out of step with.
+
+_COMPARED = ("user", "port", "cores", "memory_gb", "gpus", "conda_root", "default_workdir")
+_DERIVED = ("machine_note", "same_machine", "also_registered_as", "port_note")
+_resolved: dict[str, str | None] = {}
+
+
+def ssh_hostname(host: str) -> str | None:
+    """What this machine's ssh would connect to for `host`, when its config
+    gives the name another address (`deevo-219` → 203.255.11.219); else None.
+    Nothing is contacted: `ssh -G` only prints the configuration."""
+    if host in _resolved:
+        return _resolved[host]
+    found = None
+    try:
+        import subprocess
+        out = subprocess.run(["ssh", "-G", host], capture_output=True, text=True, timeout=5)
+        for line in out.stdout.splitlines() if out.returncode == 0 else []:
+            if line.lower().startswith("hostname "):
+                name = line.split(None, 1)[1].strip().lower()
+                found = name if name and name != host.strip().lower() else None
+                break
+    except (OSError, ValueError, subprocess.SubprocessError):
+        found = None
+    _resolved[host] = found
+    return found
+
+
+_NUMERIC = re.compile(r"[0-9a-f:.]+")      # an IPv4 or IPv6 address, as written
+
+
+def _key(name) -> str:
+    """A name or an address as it is compared. An address is compared as
+    written. A NAME is compared on its letters and digits only: the registry
+    held `deevo-219` and `deevo219` for one machine, and no two machines of
+    one person differ by a hyphen."""
+    text = str(name or "").strip().lower()
+    if not text or _NUMERIC.fullmatch(text):
+        return text
+    return re.sub(r"[^a-z0-9]", "", text)
+
+
+def _addresses(server: dict, resolve) -> set[str]:
+    """Everything this entry calls its machine: the host, what ssh's config
+    turns that host into, and the alias — which is by design the name the
+    user's ~/.ssh/config has for it, so another entry whose host IS that name
+    is the same machine even where the name does not resolve (on the machine
+    itself, for one)."""
+    host = str(server.get("host") or "").strip()
+    if not host:
+        return set()
+    other = resolve(host)
+    return {k for k in (_key(host), _key(other), _key(server.get("alias"))) if k}
+
+
+def _machines(servers: list[dict], resolve) -> dict[str, list[str]]:
+    """{alias: the OTHER aliases that are the same machine}, for those that
+    have any. Two entries are one machine when they give the same address, or
+    one was registered with `same_machine_as` naming the other; and so on
+    through a chain of those."""
+    group = {str(s.get("alias")): str(s.get("alias")) for s in servers}
+
+    def top(alias: str) -> str:
+        while group[alias] != alias:
+            alias = group[alias]
+        return alias
+
+    seen: dict[str, str] = {}
+    for server in servers:
+        alias = str(server.get("alias"))
+        for address in _addresses(server, resolve):
+            if address in seen:
+                group[top(alias)] = top(seen[address])
+            else:
+                seen[address] = alias
+        declared = server.get("same_machine_as")
+        if declared in group:
+            group[top(alias)] = top(str(declared))
+    together: dict[str, list[str]] = {}
+    for alias in group:
+        together.setdefault(top(alias), []).append(alias)
+    return {alias: sorted(a for a in members if a != alias)
+            for members in together.values() if len(members) > 1 for alias in members}
+
+
+def _named(server: dict) -> str:
+    return str(server.get("alias")) + ("" if server.get("active", True) else " (switched off)")
+
+
+def _check_port(port) -> None:
+    if port is not None and not (isinstance(port, int) and 1 <= port <= 65535):
+        raise ValueError("port must be a whole number from 1 to 65535")
+
+
+def _port_note(server: dict, resolve) -> str | None:
+    """What ssh will do for an entry that records no port. An address ssh's
+    own config knows needs no note — the config carries the port."""
+    if server.get("port") or resolve(str(server.get("host") or "").strip().lower()):
+        return None
+    alias = server.get("alias")
+    return (f"No port is recorded: ssh and rsync use 22 for {server.get('host')!r} unless this "
+            f"machine's ~/.ssh/config says otherwise. If it listens elsewhere, "
+            f"update_server({alias!r}, port=…) — do not register the machine again under another name.")
+
+
 def add_server(
     state: State,
     *,
@@ -52,8 +166,13 @@ def add_server(
     default_workdir: str | None = None,
     polite_max_cores_pct: int = 50,
     notes: str | None = None,
+    port: int | None = None,
+    same_machine_as: str | None = None,
+    resolve=ssh_hostname,
 ) -> dict:
-    """Register a compute server. `alias` must be unique per user."""
+    """Register a compute server. `alias` must be unique per user, and a
+    machine that is already registered is not registered again unless
+    `same_machine_as` names the entry it duplicates."""
     if not alias.strip() or "/" in alias:
         raise ValueError("alias is required and must contain no '/'")
     if not host.strip():
@@ -62,9 +181,32 @@ def add_server(
         raise ValueError("user is required")
     if not (1 <= polite_max_cores_pct <= 100):
         raise ValueError("polite_max_cores_pct must be in [1, 100]")
+    _check_port(port)
     path = _server_path(state, alias)
-    if state.backend.get_doc(path) is not None:
-        raise ValueError(f"server {alias!r} already exists")
+    there = state.backend.get_doc(path)
+    if there is not None:
+        if there.get("active", True):
+            raise ValueError(
+                f"server {alias!r} already exists. To change it: update_server({alias!r}, …) — "
+                f"every field can be corrected, and its notes are kept.")
+        raise ValueError(
+            f"server {alias!r} already exists and is switched off, which is why list_servers() "
+            f"does not show it. update_server({alias!r}, active=True, …) brings it back with its "
+            f"notes; get_server({alias!r}) reads it as it is.")
+    everyone = [data for _, data in state.backend.list_collection(_servers_col(state))]
+    if same_machine_as is not None and not any(s.get("alias") == same_machine_as for s in everyone):
+        raise ValueError(f"same_machine_as names {same_machine_as!r}, which is not registered.")
+    mine = _addresses({"host": host, "alias": alias}, resolve)
+    same = [s for s in everyone if mine & _addresses(s, resolve)]
+    if same and same_machine_as is None:
+        names = ", ".join(_named(s) for s in sorted(same, key=lambda s: str(s.get("alias"))))
+        first = same[0].get("alias")
+        raise ValueError(
+            f"NOT REGISTERED: {host.strip()} is already registered as {names}. To correct that "
+            f"entry — any field, the port included — update_server({first!r}, …). A second entry "
+            f"splits what is known about one machine between two records. If a second name is "
+            f"really needed (another machine reaches it by another address), pass "
+            f"same_machine_as={first!r} and say why in notes.")
     now = now_iso()
     doc = {
         "alias": alias, "host": host, "user": user,
@@ -75,25 +217,76 @@ def add_server(
         "notes": notes, "active": True,
         "created_at": now, "updated_at": now,
     }
+    if port is not None:
+        doc["port"] = port
+    if same_machine_as is not None:
+        doc["same_machine_as"] = same_machine_as
     state.backend.set_doc(path, doc)
-    return doc
+    return _with_port_note(doc, resolve)
 
 
-def list_servers(state: State, *, active_only: bool = True) -> list[dict]:
-    """List registered servers, sorted by alias."""
+def _with_port_note(doc: dict, resolve) -> dict:
+    note = _port_note(doc, resolve)
+    return {**doc, "port_note": note} if note else doc
+
+
+def list_servers(state: State, *, active_only: bool = True, resolve=None) -> list[dict]:
+    """List registered servers, sorted by alias. With `resolve` (how a host
+    name becomes an address), each row that shares its machine with other
+    entries names them in `also_registered_as` — the ones not shown too."""
     pairs = state.backend.list_collection(_servers_col(state))
-    servers = [data for _, data in pairs]
-    if active_only:
-        servers = [s for s in servers if s.get("active", True)]
+    everyone = [data for _, data in pairs]
+    servers = [s for s in everyone if s.get("active", True)] if active_only else list(everyone)
+    if resolve is not None:
+        by_alias = {str(s.get("alias")): s for s in everyone}
+        others = _machines(everyone, resolve)
+        servers = [
+            {**s, "also_registered_as": [_named(by_alias[a]) for a in others[str(s.get("alias"))]]}
+            if str(s.get("alias")) in others else s
+            for s in servers]
     servers.sort(key=lambda s: s.get("alias", ""))
     return servers
 
 
-def get_server(state: State, alias: str) -> dict:
+def switched_off(state: State) -> list[str]:
+    """The aliases that are registered and not active — what the default
+    listing leaves out."""
+    return sorted(str(data.get("alias")) for _, data in state.backend.list_collection(_servers_col(state))
+                  if not data.get("active", True))
+
+
+def get_server(state: State, alias: str, *, resolve=None) -> dict:
+    """One entry. With `resolve`, an entry whose machine has other entries
+    comes with them: their notes are facts about the same machine, and where
+    the records disagree is listed."""
     doc = state.backend.get_doc(_server_path(state, alias))
     if doc is None:
         raise NotFound(f"server {alias!r} not registered")
-    return doc
+    if resolve is None:
+        return doc
+    everyone = [data for _, data in state.backend.list_collection(_servers_col(state))]
+    others = _machines(everyone, resolve).get(alias)
+    if not others:
+        return doc
+    by_alias = {str(s.get("alias")): s for s in everyone}
+    entries = [by_alias[a] for a in others]
+    disagree = {}
+    for key in _COMPARED:
+        values = {alias: doc.get(key), **{str(e.get("alias")): e.get(key) for e in entries}}
+        said = {v for v in values.values() if v is not None}
+        if len(said) > 1:
+            disagree[key] = values
+    names = ", ".join(_named(e) for e in entries)
+    note = (f"This machine has {len(entries)} other entr{'y' if len(entries) == 1 else 'ies'} in the "
+            f"registry: {names}. Their notes, under `same_machine`, are facts about the SAME machine — "
+            f"read them with this one.")
+    if disagree:
+        note += (f" The records disagree on {', '.join(disagree)} (values under "
+                 f"`same_machine.disagree`): check on the machine before relying on any of them, "
+                 f"and correct the entry that is wrong with update_server.")
+    same = {"entries": [{k: e.get(k) for k in ("alias", "active", "host", *_COMPARED, "notes")} for e in entries],
+            "disagree": disagree}
+    return {"machine_note": note, **doc, "same_machine": same}
 
 
 def update_server(
@@ -112,6 +305,8 @@ def update_server(
     notes: str | None = None,
     append_notes: bool = False,
     active: bool | None = None,
+    port: int | None = None,
+    same_machine_as: str | None = None,
 ) -> dict:
     """Amend a registered server. `notes` REPLACES the notes; with
     `append_notes=True` it is added as a new dated line under what is there —
@@ -139,6 +334,13 @@ def update_server(
     if notes is not None:
         fields["notes"] = _append_notes(existing.get("notes"), notes) if append_notes else notes
     if active is not None: fields["active"] = active
+    if port is not None:
+        _check_port(port)
+        fields["port"] = port
+    if same_machine_as is not None:
+        if same_machine_as == alias or state.backend.get_doc(_server_path(state, same_machine_as)) is None:
+            raise ValueError(f"same_machine_as names {same_machine_as!r}, which is not another registered entry.")
+        fields["same_machine_as"] = same_machine_as
     state.backend.update_doc(path, fields)
     return state.backend.get_doc(path)
 

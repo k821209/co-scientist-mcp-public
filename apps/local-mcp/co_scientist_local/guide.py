@@ -10,7 +10,7 @@ only) and refers the agent here on every session start.
 """
 from __future__ import annotations
 
-GUIDE_VERSION = "2026-12-01"
+GUIDE_VERSION = "2026-12-02"
 
 
 def installed_skills_block(inv: dict | None) -> str:
@@ -706,6 +706,16 @@ drives each project's **Runs tab**, the politeness caps, and
   cores, GPUs, an HPC alias from their `~/.ssh/config`), register it with
   `add_server(...)`; register each environment with `add_server_env(...)`.
   Update specs with `update_server(...)` when they change.
+- **One entry per machine.** A spec that was guessed or has changed, a port
+  that is not 22 (`port=`), an entry that was switched off: all of it is
+  `update_server(alias, …)`, which can correct every field. `add_server`
+  refuses an address that is already registered, because a second entry
+  splits what was measured on one machine between two records — the account
+  had 11 entries for 8 machines, one of a pair saying "CPU-only" and the
+  other "RTX 4090". `list_servers()` shows only entries that are switched
+  ON: a machine missing from it may still be registered
+  (`list_servers(active_only=False)`, `get_server(alias)`), and
+  `get_server` shows a machine's other entries and where they disagree.
 - **NEVER** write hardware specs, hostnames, core counts, or env names
   into project memory. That is the single most common mistake — memory is
   for *soft* knowledge, the registry is for *machines*. If you catch

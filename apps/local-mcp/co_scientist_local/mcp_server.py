@@ -2470,12 +2470,30 @@ def build_mcp(state: State) -> FastMCP:
         default_workdir: str | None = None,
         polite_max_cores_pct: int = 50,
         notes: str | None = None,
+        port: int | None = None,
+        same_machine_as: str | None = None,
     ) -> dict[str, Any]:
+        """Register a machine the user computes on. ONE entry per machine.
+
+        Refused ("NOT REGISTERED: … is already registered as …") when the
+        address is one an existing entry has — switched-off entries count, and
+        so does a name that ~/.ssh/config points at the same address. To
+        change an entry use `update_server`: every field here can be
+        corrected there, and its notes are kept. A second entry splits what
+        was measured on one machine between two records, and a session that
+        opens one never sees the other's warnings.
+
+        `port`: the ssh port when it is not 22 — do not register the machine
+        under its ssh name to get round a port. `same_machine_as="<alias>"`
+        is for the real case of a second name (another of the user's machines
+        reaches it by a different address): it is stored, and `get_server`
+        then shows both entries together."""
         out = _servers.add_server(
             state, alias=alias, host=host, user=user, cores=cores,
             memory_gb=memory_gb, gpus=gpus, ssh_key=ssh_key,
             conda_root=conda_root, default_workdir=default_workdir,
             polite_max_cores_pct=polite_max_cores_pct, notes=notes,
+            port=port, same_machine_as=same_machine_as,
         )
         _servers_cache.write_servers_cache(state)   # the guard reads a file
         return out
@@ -2792,11 +2810,23 @@ def build_mcp(state: State) -> FastMCP:
 
     @mcp.tool()
     def list_servers(active_only: bool = True) -> list[dict[str, Any]]:
-        return _servers.list_servers(state, active_only=active_only)
+        """The account's registered machines — by default only the ones that
+        are switched ON. A machine missing from this list is NOT thereby
+        unregistered: `list_servers(active_only=False)` shows every entry, and
+        `get_server(alias)` reads one whether it is on or off. A row with
+        `also_registered_as` shares its machine with those entries; read
+        `get_server` for what they say."""
+        return _servers.list_servers(state, active_only=active_only, resolve=_servers.ssh_hostname)
 
     @mcp.tool()
     def get_server(alias: str) -> dict[str, Any]:
-        return _servers.get_server(state, alias)
+        """One registered machine, on or off, with its notes — measured facts
+        (ports, egress speeds, shared-use rules) to read before using it.
+        When the machine has other entries, the reply STARTS with
+        `machine_note` and carries them under `same_machine`: their notes are
+        about this machine too, and `same_machine.disagree` lists the fields
+        on which the records contradict each other."""
+        return _servers.get_server(state, alias, resolve=_servers.ssh_hostname)
 
     @mcp.tool()
     def update_server(
@@ -2809,17 +2839,30 @@ def build_mcp(state: State) -> FastMCP:
         active: bool | None = None,
         notes: str | None = None,
         append_notes: bool = False,
+        memory_gb: int | None = None,
+        gpus: int | None = None,
+        ssh_key: str | None = None,
+        conda_root: str | None = None,
+        port: int | None = None,
+        same_machine_as: str | None = None,
     ) -> dict[str, Any]:
-        """Amend a registered server. `notes` holds MEASURED facts about the
-        machine (egress speed, a warm-up that looks like a slow API, a
-        loopback-only service and its tunnel command) — they accumulate, so
-        `append_notes=True` adds a dated line under what is there instead of
-        replacing it. Machine facts go HERE, never in project memory."""
+        """Amend a registered server — EVERY field `add_server` takes can be
+        corrected here, so a wrong or changed spec is fixed on the entry and
+        never by registering the machine again. `active=True` brings back an
+        entry that was switched off, with its notes.
+
+        `notes` holds MEASURED facts about the machine (egress speed, a
+        warm-up that looks like a slow API, a loopback-only service and its
+        tunnel command) — they accumulate, so `append_notes=True` adds a dated
+        line under what is there instead of replacing it. Machine facts go
+        HERE, never in project memory."""
         out = _servers.update_server(
             state, alias, host=host, user=user, cores=cores,
             polite_max_cores_pct=polite_max_cores_pct,
             default_workdir=default_workdir, active=active,
             notes=notes, append_notes=append_notes,
+            memory_gb=memory_gb, gpus=gpus, ssh_key=ssh_key, conda_root=conda_root,
+            port=port, same_machine_as=same_machine_as,
         )
         _servers_cache.write_servers_cache(state)   # the guard reads a file
         return out
@@ -4426,7 +4469,13 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         aimed. Generate only rows with `render` true; read
         `list_video_comments(video_id, chunk=n, status=None)` for the notes
         on one, resolved ones included. `fields=["n","render","last_image_blob"]`
-        narrows each row when the prompts make the full list long."""
+        narrows each row when the prompts make the full list long.
+
+        The `…_blob` values and `first_image_effective` are keys in CLOUD
+        storage ("projects/<id>/videos/…"), not paths on this machine: do not
+        `ls` or `find` them. `get_video_chunk_image` writes the image to disk
+        and returns its local `path`; a row that carries one says so in
+        `blob_note`."""
         return _videos.list_video_chunks(state, video_id, fields=fields)
 
     @mcp.tool()

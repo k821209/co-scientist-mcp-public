@@ -137,6 +137,10 @@ class RealSSHExecutor:
             ]
             if server.get("ssh_key"):
                 args += ["-i", server["ssh_key"]]
+            # The recorded port goes with the recorded address. A target that
+            # is a name in ~/.ssh/config brings its own port and is left alone.
+            if server.get("port") and "@" in target:
+                args += ["-p", str(server["port"])]
             args += [target, command]
             # One line per call, so "are we flooding the link?" stops being a
             # guess (todo d27e0606a7bb). The DURATION is the signal that
@@ -280,6 +284,12 @@ class RealRsyncExecutor:
         ssh_args = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
         if server.get("ssh_key"):
             ssh_args += ["-i", server["ssh_key"]]
+        # rsync goes to user@host, never to the ssh name, so without this a
+        # machine on another port was reachable by ssh and not by rsync —
+        # submit_remote_job timed out, and the way round it was to register
+        # the machine a second time under its ssh name (feedback 877d7bf59165).
+        if server.get("port"):
+            ssh_args += ["-p", str(server["port"])]
         ssh_cmd = " ".join(shlex.quote(a) for a in ssh_args)
         target = f"{server['user']}@{server['host']}:{remote_dir}"
         args = [
