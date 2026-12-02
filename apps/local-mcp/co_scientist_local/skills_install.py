@@ -27,6 +27,7 @@ import shutil
 import sys
 
 from . import features as _features
+from . import maintainer as _maintainer
 
 _PKG_DIR = pathlib.Path(__file__).resolve().parent
 
@@ -37,15 +38,21 @@ def _has_any_skill(d: pathlib.Path) -> bool:
     )
 
 
-def find_skills_source() -> pathlib.Path | None:
+def find_skills_source(project_dir: pathlib.Path | str | None = None) -> pathlib.Path | None:
     """Locate the canonical skills directory.
 
+    0. `project_dir` is the Scivo source checkout itself: its own
+       `packages/skills` (see `maintainer.checkout_packages`).
     1. Bundled inside the installed package (wheel / `pip install git+…`):
        `co_scientist_local/skills/`.
     2. The repo's `packages/skills` — for an editable install *or* a repo
        cloned into the project. `parents[2]` of the package dir is the repo
        root (apps/local-mcp/co_scientist_local → repo).
     """
+    if project_dir is not None:
+        own = _maintainer.checkout_packages(project_dir, "skills")
+        if own is not None and _has_any_skill(own):
+            return own
     bundled = _PKG_DIR / "skills"
     if _has_any_skill(bundled):
         return bundled
@@ -127,7 +134,7 @@ def install_skills(
     if host not in SKILL_DEST:
         raise ValueError(f"unknown host {host!r}; one of {sorted(SKILL_DEST)}")
     project_dir = pathlib.Path(project_dir).resolve()
-    source = source or find_skills_source()
+    source = source or find_skills_source(project_dir)
     # Also covers an explicitly-passed path that does not exist or holds no
     # skills: iterating it would raise FileNotFoundError rather than returning
     # the documented error dict.

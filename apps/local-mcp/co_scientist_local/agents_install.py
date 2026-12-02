@@ -20,6 +20,8 @@ import pathlib
 import shutil
 import sys
 
+from . import maintainer as _maintainer
+
 _PKG_DIR = pathlib.Path(__file__).resolve().parent
 
 
@@ -27,13 +29,18 @@ def _has_any_agent(d: pathlib.Path) -> bool:
     return d.is_dir() and any(c.suffix == ".md" and c.is_file() for c in d.iterdir())
 
 
-def find_agents_source() -> pathlib.Path | None:
-    """Locate the canonical agents directory — bundled first, then the repo.
+def find_agents_source(project_dir: pathlib.Path | str | None = None) -> pathlib.Path | None:
+    """Locate the canonical agents directory — the source checkout's own when
+    `project_dir` is that checkout, then bundled, then the repo.
 
     Mirrors `skills_install.find_skills_source`: a wheel / `pip install git+…`
     carries `co_scientist_local/agents/`, while an editable install or a repo
     cloned into the project resolves `packages/agents` two levels up.
     """
+    if project_dir is not None:
+        own = _maintainer.checkout_packages(project_dir, "agents")
+        if own is not None and _has_any_agent(own):
+            return own
     bundled = _PKG_DIR / "agents"
     if _has_any_agent(bundled):
         return bundled
@@ -60,7 +67,7 @@ def install_agents(
     reflected; names outside our set are never touched.
     """
     project_dir = pathlib.Path(project_dir).resolve()
-    source = source or find_agents_source()
+    source = source or find_agents_source(project_dir)
     # Also covers an explicitly-passed path that does not exist or holds no
     # definitions: iterating it would raise FileNotFoundError instead of
     # returning the documented error dict.

@@ -52,6 +52,29 @@ def find_marker(start: pathlib.Path | None = None) -> pathlib.Path | None:
     return None
 
 
+def checkout_packages(project_dir: pathlib.Path | str, kind: str) -> pathlib.Path | None:
+    """`<project_dir>/packages/<kind>` when `project_dir` is ITSELF the source
+    checkout — it carries the marker — and has that directory; else None.
+
+    What is edited there (`packages/skills`, `packages/agents`) has to be what
+    a session in that folder reads. The installed MCP linked its own bundled
+    copy into the checkout instead, at every start: the 30 links the
+    repository tracks pointed away from it each time, and an edit to a skill
+    did nothing there until it had been published and installed (2026-12-02).
+
+    Only the folder with the marker in it, not one above: a project kept
+    inside the source tree is somebody's project.
+    """
+    root = pathlib.Path(project_dir)
+    try:
+        if not (root / MARKER).is_file():
+            return None
+        own = root / "packages" / kind
+        return own if own.is_dir() else None
+    except OSError:
+        return None
+
+
 def detect(start: pathlib.Path | None = None, *, hostname: str | None = None) -> dict | None:
     """What the marker says, or None when this is an ordinary project folder.
 
