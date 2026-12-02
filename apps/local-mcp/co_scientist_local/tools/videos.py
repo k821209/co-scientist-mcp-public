@@ -17,6 +17,7 @@ import pathlib
 from ..backends.base import NotFound
 from ..state import State
 from ..util import new_id, now_iso, slugify
+from . import pipelines as _pipelines
 
 _VALID_ASPECT = {"16:9", "9:16", "1:1", "4:3"}
 _VALID_COMMENT_STATUS = {"open", "resolved", "rejected"}
@@ -56,6 +57,7 @@ def add_video(
     srt_local_path: str | None = None,
     ass_local_path: str | None = None,
     overwrite: bool = False,
+    pipeline: str | None = None,
 ) -> dict:
     """Register a video deliverable.
 
@@ -117,6 +119,10 @@ def add_video(
         "created_at": keep.get("created_at", now),
         "updated_at": now,
     }
+    if pipeline is not None:
+        # Which registered pipeline generates this video's rows: a row that
+        # is waiting then says where its generator is, by name.
+        doc["pipeline"] = _pipelines.registered(state, pipeline)
     if existing and local_path:
         chunks = [c for _, c in state.backend.list_collection(_chunks_path(state, vid)) if c.get("blob_path")]
         if chunks:
@@ -171,9 +177,11 @@ def update_video(state: State, video_id: str, **fields) -> dict:
     if state.backend.get_doc(path) is None:
         raise NotFound(f"video not found: {video_id!r}")
     allowed = {k: v for k, v in fields.items()
-               if k in {"title", "description", "aspect_ratio", "fps", "duration_s"} and v is not None}
+               if k in {"title", "description", "aspect_ratio", "fps", "duration_s", "pipeline"} and v is not None}
     if not allowed:
-        raise ValueError("give at least one of title, description, aspect_ratio, fps, duration_s")
+        raise ValueError("give at least one of title, description, aspect_ratio, fps, duration_s, pipeline")
+    if "pipeline" in allowed:
+        allowed["pipeline"] = _pipelines.registered(state, allowed["pipeline"])
     if "aspect_ratio" in allowed and allowed["aspect_ratio"] not in _VALID_ASPECT:
         raise ValueError(f"aspect_ratio must be one of {sorted(_VALID_ASPECT)}")
     allowed["updated_at"] = now_iso()
@@ -379,7 +387,19 @@ def extract_last_frame(video_file: pathlib.Path, out_png: pathlib.Path, _runner=
 _NOBODY_ELSE = ("Nothing in this system generates a row — no queue, no worker, no background job. ")
 
 
-def what_next(row: dict) -> tuple[str, str]:
+def _where(pipeline: str | None) -> str:
+    """Where "the generator" is. A session that had understood everything
+    else in `next` went looking on the disk for a config file, because the
+    sentence named a thing and not where it is (feedback cfd10da11d73)."""
+    if pipeline:
+        return (f"The generator is this video's pipeline: get_pipeline({pipeline!r}) gives the command, "
+                "the machine and the order of the steps. Do not search the disk for a config. ")
+    return ("If you do not know what the generator is: it is a registered pipeline — list_pipelines() "
+            "says what each one runs (`runs`), and get_pipeline(name) gives the command, the machine "
+            "and the order of the steps. Do not search the disk for a config. ")
+
+
+def what_next(row: dict, pipeline: str | None = None) -> tuple[str, str]:
     """(`file_state`, `next`) for a chunk row: whether it has a video file, and
     in one plain paragraph what it needs and FROM WHOM.
 
@@ -403,7 +423,7 @@ def what_next(row: dict) -> tuple[str, str]:
             f"NOT GENERATED YET. `render: true` is GO — the user's PERMISSION to generate row {n}, "
             "not a job that is running. " + _NOBODY_ELSE +
             "YOU run the generator for this row now, then register the result with "
-            "add_video_chunk(video_id, n, prompt, local_path=<the file>). "
+            "add_video_chunk(video_id, n, prompt, local_path=<the file>). " + _where(pipeline) +
             "Do not tell the user it has started until your generator command is actually running.")
     if not has:
         return "no_file", (
@@ -413,7 +433,7 @@ def what_next(row: dict) -> tuple[str, str]:
         return "has_file", (
             f"HAS A FILE (version {version}) that the user marked `regenerate`, and GO is on: remake it. "
             + _NOBODY_ELSE + "YOU run the generator and register the new file with add_video_chunk "
-            f"(it becomes version {version + 1}).")
+            f"(it becomes version {version + 1}). " + _where(pipeline).rstrip())
     if redo:
         return "has_file", (
             f"HAS A FILE (version {version}) that the user marked `regenerate`, but GO is off. "
@@ -425,14 +445,14 @@ def what_next(row: dict) -> tuple[str, str]:
     return "has_file", f"HAS A FILE (version {version}). Nothing to do unless the user asks."
 
 
-def _told(row: dict) -> dict:
+def _told(row: dict, pipeline: str | None = None) -> dict:
     """A chunk row as an agent is shown it: what it needs first, then the row.
 
     `status` is the user's verdict on the FILE. Of a row with no file, the
     stored default "ok" is nobody's verdict and reads as "all is well", so it
     is shown as None there; a status somebody set is shown as set.
     """
-    file_state, said = what_next(row)
+    file_state, said = what_next(row, pipeline)
     rest = {k: v for k, v in row.items() if k not in ("n", "blob_note")}
     out = {"n": row.get("n"), "file_state": file_state, "next": said,
            **({"blob_note": BLOB_NOTE} if _names_stored_file(rest) else {}), **rest}
@@ -583,7 +603,7 @@ def add_video_chunk(
     }
     state.backend.set_doc(path, doc)
     video = state.backend.get_doc(_video_path(state, video_id)) or {}
-    return {**_told(doc), "video_id": video_id,
+    return {**_told(doc, video.get("pipeline")), "video_id": video_id,
             "join": join_state(video, list_video_chunks(state, video_id))}
 
 
@@ -621,7 +641,8 @@ def update_video_chunk(
         allowed["continuous"] = bool(allowed["continuous"])
     allowed["updated_at"] = now_iso()
     state.backend.update_doc(path, allowed)
-    return _told(state.backend.get_doc(path))
+    video = state.backend.get_doc(_video_path(state, video_id)) or {}
+    return _told(state.backend.get_doc(path), video.get("pipeline"))
 
 
 _CHUNK_IMAGE_WHICH = ("start", "first", "last", "tail")
@@ -690,7 +711,8 @@ def list_video_chunks(
     `fields` narrows each row to those keys (plus `n`): a video with long
     prompts makes the full list heavy when only GO or the boundary images
     are wanted."""
-    if state.backend.get_doc(_video_path(state, video_id)) is None:
+    video = state.backend.get_doc(_video_path(state, video_id))
+    if video is None:
         raise NotFound(f"video not found: {video_id!r}")
     open_by_chunk: dict[int, int] = {}
     for _, c in state.backend.list_collection(_comments_path(state, video_id)):
@@ -726,7 +748,7 @@ def list_video_chunks(
             prev_last, prev_source = r.get("last_image_blob"), "previous_keyframe"
     # What each row needs, and from whom — first in the row, and kept when the
     # row is narrowed: it is what a narrowed read ("which rows have GO?") is for.
-    rows = [_told(r) for r in rows]
+    rows = [_told(r, video.get("pipeline")) for r in rows]
     if fields:
         rows = [_narrowed(r, set(fields)) for r in rows]
     return rows

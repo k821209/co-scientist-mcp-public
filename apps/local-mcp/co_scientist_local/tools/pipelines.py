@@ -22,6 +22,8 @@ consumer has to parse Nextflow.
 """
 from __future__ import annotations
 
+import re
+
 from ..backends.base import NotFound
 from ..state import State
 from ..util import now_iso, slugify
@@ -38,7 +40,7 @@ EXECUTORS = ("nextflow", "snakemake", "script", "wdl", "cwl", "make", "other")
 # Fields of the pipeline record that `register_pipeline` does not set and must
 # not drop: the newest version (written when a version is registered) and the
 # projects it has been run in (written when a run names it).
-_NOT_IDENTITY = ("latest_version", "used_in")
+_NOT_IDENTITY = ("latest_version", "used_in", "runs")
 
 
 def _pipelines_path(state: State) -> str:
@@ -386,7 +388,7 @@ def register_pipeline_version(
     }
     state.backend.set_doc(path, doc)
     state.backend.update_doc(_pipeline_path(state, pid),
-                             {"latest_version": vid, "updated_at": now})
+                             {"latest_version": vid, "runs": runs_line(pid, doc), "updated_at": now})
     _sync_public(state, pid)      # no-op unless published
     # In the reply, not in the record: it is said once, to whoever just wrote
     # the parameters down.
@@ -421,14 +423,77 @@ def _latest_version(state: State, doc: dict) -> str | None:
     return latest
 
 
+# What a row says a pipeline runs: so many script names and machines, and a
+# count of the rest. A session told "YOU run the generator" read 32 rows that
+# each gave a name and a purpose and opened none of them; the script it was
+# looking for was three steps into one (feedback cfd10da11d73).
+RUNS_SCRIPTS = 6
+RUNS_HOSTS = 3
+_MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]*")
+_SCRIPT = re.compile(r"\.(?:py|sh|bash|R|r|nf|smk|pl|js|mjs|ts|ipynb|wdl|cwl|lua|jl)$")
+
+
+def runs_line(name: str, version: dict | None) -> str | None:
+    """One line for the listing: how many steps the version has, on which
+    machines, and the scripts those steps name, in step order. None for a
+    pipeline with no steps. A parameter file a step is handed (`plan.json`) is
+    not something it runs and is left out."""
+    from . import pipeline_paths
+    steps = (version or {}).get("processes") or []
+    if not steps:
+        return None
+    scripts: list[str] = []
+    hosts: list[str] = []
+    for step in steps:
+        for named in pipeline_paths.files_named(step.get("tool")):
+            base = named.rsplit("/", 1)[-1]
+            if _SCRIPT.search(base) and base not in scripts:
+                scripts.append(base)
+        # "node2 (comfyui-h3:8189)" is node2. A host written as a phrase
+        # ("모델을 쓸 머신") names no machine and is left for get_pipeline.
+        host = re.split(r"[\s(]", str(step.get("host") or "").strip(), maxsplit=1)[0]
+        if _MACHINE.fullmatch(host) and host not in hosts:
+            hosts.append(host)
+    line = f"{len(steps)} step{'s' if len(steps) != 1 else ''}"
+    if hosts:
+        line += " on " + ", ".join(hosts[:RUNS_HOSTS])
+        line += f" +{len(hosts) - RUNS_HOSTS}" if len(hosts) > RUNS_HOSTS else ""
+    if not scripts:
+        return f"{line}: no script named — get_pipeline({name!r}) has the commands"
+    more = f" +{len(scripts) - RUNS_SCRIPTS} more" if len(scripts) > RUNS_SCRIPTS else ""
+    return f"{line}: " + ", ".join(scripts[:RUNS_SCRIPTS]) + more
+
+
+def _runs(state: State, doc: dict) -> str | None:
+    """`runs_line` of the newest version, from the record — or, for a record
+    written before the record carried it, from that version, written back so
+    it is read once. The listing is built at every session start."""
+    if "runs" in doc:
+        return doc["runs"]
+    latest = _latest_version(state, doc)
+    version = None
+    if latest is not None:
+        vkey = slugify(str(latest)) or str(latest)
+        version = state.backend.get_doc(_version_path(state, doc["name"], vkey))
+    line = runs_line(doc["name"], version)
+    try:
+        state.backend.update_doc(_pipeline_path(state, doc["name"]), {"runs": line})
+    except Exception:
+        pass        # the answer is still right; it is just worked out again next time
+    doc["runs"] = line
+    return line
+
+
 def summarize(state: State, doc: dict) -> dict:
     """What a session needs to decide whether this pipeline is the one: its
-    name, what it is for, the version it would get, and whether this project
-    has run it. Not the notes and not the graph — `get_pipeline` has those."""
+    name, what it is for, what it runs, the version it would get, and whether
+    this project has run it. Not the notes and not the graph — `get_pipeline`
+    has those."""
     used = (doc.get("used_in") or {}).get(state.project_id)
     return {
         "name": doc.get("name"),
         "for": _one_line(doc.get("description")),
+        "runs": _runs(state, doc),
         "executor": doc.get("executor"),
         "latest_version": _latest_version(state, doc),
         "used_here": used,              # when this project last ran it, or None
@@ -543,6 +608,19 @@ def _paths(state: State, pipeline: dict, version: dict | None) -> dict | None:
     return pipeline_paths.check(pipeline, version, names)
 
 
+def registered(state: State, pipeline: str) -> str:
+    """The name as stored, for a pipeline that is registered; NotFound, with
+    the names that are, for one that is not."""
+    pid = _norm(pipeline, "pipeline")
+    if state.backend.get_doc(_pipeline_path(state, pid)) is None:
+        known = [d.get("name") for _, d in state.backend.list_collection(_pipelines_path(state))]
+        near = [n for n in known if n and (pid in n or n in pid)]
+        raise NotFound(
+            f"pipeline not found: {pid!r}"
+            + (f" — did you mean {near}?" if near else f" — registered: {sorted(n for n in known if n)[:20]}"))
+    return pid
+
+
 def for_run(state: State, pipeline: str | None, version: str | None = None) -> dict:
     """The fields a run record carries when it was made by a registered
     pipeline — checked BEFORE anything is launched, so a misspelt name stops
@@ -603,7 +681,15 @@ def note_use(state: State, link: dict) -> None:
 def delete_pipeline_version(state: State, name: str, version: str) -> bool:
     pid = _norm(name)
     vkey = slugify(str(version)) or str(version)
-    return state.backend.delete_doc(_version_path(state, pid, vkey))
+    deleted = state.backend.delete_doc(_version_path(state, pid, vkey))
+    # The record names its newest version and what that version runs; with
+    # that version gone both are forgotten, to be worked out again from what
+    # is left, instead of describing a version nobody can open.
+    path = _pipeline_path(state, pid)
+    doc = state.backend.get_doc(path)
+    if deleted and doc is not None and (doc.pop("latest_version", None), doc.pop("runs", None)) != (None, None):
+        state.backend.set_doc(path, doc)
+    return deleted
 
 
 def delete_pipeline(state: State, name: str) -> bool:

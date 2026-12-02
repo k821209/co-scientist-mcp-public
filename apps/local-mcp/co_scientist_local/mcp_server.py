@@ -2528,7 +2528,14 @@ def build_mcp(state: State) -> FastMCP:
 
         This is the stable part only — name, repo, description. The process
         graph, the parameters and the edge formats belong to a VERSION, because
-        "which version produced this figure" is a methods-section question."""
+        "which version produced this figure" is a methods-section question.
+
+        The FIRST LINE of `description` is the line every session reads to
+        decide whether this pipeline is the one, so write what it DOES in the
+        words a request would use — "Generates one H3 video chunk (5 s) from a
+        start frame", not the technique's own name ("H3 scene chaining"). A
+        session looking for "the thing that makes a chunk" read past the
+        second kind 32 times."""
         return _pipelines.register_pipeline(state, name=name,
                                             description=description, repo=repo,
                                             notes=notes, public_notes=public_notes,
@@ -2669,8 +2676,10 @@ def build_mcp(state: State) -> FastMCP:
     @mcp.tool()
     def list_pipelines(detail: bool = False) -> list[dict[str, Any]]:
         """Every pipeline registered on this account, as one line each: `name`,
-        what it is `for`, `latest_version`, and `used_here` (when this project
-        last ran it — those come first). This is the list to look at before
+        what it is `for`, what it `runs` (how many steps, on which machines,
+        and the scripts those steps name — match a script you are looking for
+        HERE before searching a disk), `latest_version`, and `used_here` (when
+        this project last ran it — those come first). This is the list to look at before
         running or building an analysis: if one covers the request,
         `get_pipeline(name)` is the procedure — steps, formats, parameters and
         what went wrong before — and `pipeline=name` on the run tool records
@@ -4328,7 +4337,7 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         aspect_ratio: str | None = None, fps: float | None = None,
         duration_s: float | None = None, description: str | None = None,
         srt_local_path: str | None = None, ass_local_path: str | None = None,
-        overwrite: bool = False,
+        overwrite: bool = False, pipeline: str | None = None,
     ) -> dict[str, Any]:
         """Register a project video deliverable. Upload the mp4 via `local_path`
         (+ optional .srt/.ass sidecars); `aspect_ratio` is "16:9" (default) or
@@ -4340,12 +4349,18 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         `join_video_chunks`, or this call with its `video_id` and
         `overwrite=True` (file and metadata replaced, rows and comments kept).
         Never a second video: the rows (prompts, gate metrics, keyframes) are
-        the provenance, and `delete_video` on the first would take them."""
+        the provenance, and `delete_video` on the first would take them.
+
+        `pipeline="<registered name>"` says which pipeline GENERATES this
+        video's rows. Set it when you know: a row that is waiting to be
+        generated then tells whoever reads it — a later session, a smaller
+        model — exactly which `get_pipeline` holds the command. The name must
+        be registered (`list_pipelines`)."""
         return _videos.add_video(
             state, title=title, video_id=video_id, local_path=local_path,
             aspect_ratio=aspect_ratio, fps=fps, duration_s=duration_s,
             description=description, srt_local_path=srt_local_path,
-            ass_local_path=ass_local_path, overwrite=overwrite,
+            ass_local_path=ass_local_path, overwrite=overwrite, pipeline=pipeline,
         )
 
     @mcp.tool()
@@ -4357,14 +4372,16 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
     def update_video(
         video_id: str, title: str | None = None, description: str | None = None,
         aspect_ratio: str | None = None, fps: float | None = None,
-        duration_s: float | None = None,
+        duration_s: float | None = None, pipeline: str | None = None,
     ) -> dict[str, Any]:
         """Change a video's metadata — only the fields you pass; the file,
         chunk rows and comments stay. Use this for a description or a
-        duration; `add_video(overwrite=True)` is for replacing the FILE."""
+        duration; `add_video(overwrite=True)` is for replacing the FILE.
+        `pipeline=` names the registered pipeline that generates its rows
+        (see `add_video`)."""
         return _videos.update_video(
             state, video_id, title=title, description=description,
-            aspect_ratio=aspect_ratio, fps=fps, duration_s=duration_s)
+            aspect_ratio=aspect_ratio, fps=fps, duration_s=duration_s, pipeline=pipeline)
 
     @mcp.tool()
     def delete_video(video_id: str, delete_chunks: bool = False) -> dict[str, Any]:
