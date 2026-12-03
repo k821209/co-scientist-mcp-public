@@ -2563,6 +2563,10 @@ def build_mcp(state: State) -> FastMCP:
             params=[{"name":"--genome","default":"GRCh38","required":true,
                      "description":"iGenomes key"}, …]
 
+        To change ONE step, edge or parameter of a version that exists, use
+        `update_pipeline_version` and send only that — not this call with the
+        whole graph again.
+
         `format` on an edge is what actually moves between two steps — the thing
         you need when wiring a new dataset in.
 
@@ -2672,6 +2676,53 @@ def build_mcp(state: State) -> FastMCP:
         still describes your version."""
         return _pipelines.import_public_pipeline(
             state, public_id, name=name, overwrite=overwrite)
+
+    @mcp.tool()
+    def update_pipeline_version(
+        name: str,
+        version: str,
+        new_version: str | None = None,
+        processes: list[dict[str, Any]] | None = None,
+        edges: list[dict[str, Any]] | None = None,
+        params: list[dict[str, Any]] | None = None,
+        remove_processes: list[str] | None = None,
+        remove_edges: list[dict[str, Any]] | None = None,
+        remove_params: list[str] | None = None,
+        description: str | None = None,
+        engine_version: str | None = None,
+        commit: str | None = None,
+    ) -> dict[str, Any]:
+        """Change part of a registered version — send only what changes.
+
+            update_pipeline_version("h3-keyframe-scene", "1.4.0", new_version="1.4.1",
+                processes=[{"name": "upload-input", "tool": "scp …", "host": "spark-a404",
+                            "after": "keyframes"}],
+                edges=[{"from": "upload-input", "to": "chunk", "format": "file name"}],
+                params=[{"name": "--image", "description": "a file NAME under input/"}])
+
+        `processes` and `params` are merged by `name`, `edges` by `from` + `to`:
+        an entry that exists keeps every field you do not send; a new one is
+        added (a step goes last, or after the step its `after` names).
+        `remove_processes` / `remove_params` take names, `remove_edges`
+        `{"from", "to"}`; removing a step removes its edges. The patch is
+        applied whole or not at all, and the reply STARTS with `changed`:
+        what was added, changed and removed — read that instead of comparing
+        the echo.
+
+        `new_version` registers the result as a new version and leaves the
+        one it started from as it is: use it once a run names the version
+        (in-place editing is refused then). Without it the version is edited
+        in place.
+
+        Never resend a whole graph to change one entry: a long tool input can
+        be cut short on its way out, and the failure then reads as bad JSON.
+        Write non-ASCII text (한글) as the characters themselves, not as
+        `\\u` escapes — escaped Korean has arrived with wrong syllables."""
+        return _pipelines.update_pipeline_version(
+            state, name, version, new_version=new_version, processes=processes, edges=edges,
+            params=params, remove_processes=remove_processes, remove_edges=remove_edges,
+            remove_params=remove_params, description=description,
+            engine_version=engine_version, commit=commit)
 
     @mcp.tool()
     def list_pipelines(detail: bool = False) -> list[dict[str, Any]]:

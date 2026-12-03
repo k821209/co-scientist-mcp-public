@@ -398,6 +398,172 @@ def register_pipeline_version(
             "paths": _paths(state, state.backend.get_doc(_pipeline_path(state, pid)) or {}, doc)}
 
 
+def _edge_name(edge: dict) -> str:
+    return f"{edge.get('from')} → {edge.get('to')}"
+
+
+def update_pipeline_version(
+    state: State,
+    name: str,
+    version: str,
+    *,
+    new_version: str | None = None,
+    processes: list | None = None,
+    edges: list | None = None,
+    params: list | None = None,
+    remove_processes: list | None = None,
+    remove_edges: list | None = None,
+    remove_params: list | None = None,
+    description: str | None = None,
+    engine_version: str | None = None,
+    commit: str | None = None,
+) -> dict:
+    """Change part of a version's graph by sending only that part.
+
+    `processes` and `params` are merged by `name`, `edges` by their two ends:
+    an entry that exists keeps every field the patch does not name, a new one
+    is added (a step goes last, or after the step named in its `after`).
+    `remove_*` take names (edges: `{"from", "to"}`); removing a step removes
+    its edges. The whole patch is applied or none of it.
+
+    With `new_version` the result is registered as that version and the one
+    it started from is untouched — the way to change a version that runs
+    already name. Without it the version is edited in place, which is refused
+    once a run names it, as `register_pipeline_version(overwrite=True)` is.
+
+    The whole graph used to be the only unit: one more step meant sending ten
+    steps, thirteen edges and eleven parameters again, 17.5 KB that did not
+    survive the trip (feedback 9bb35406e9c2).
+    """
+    pid = _norm(name)
+    if state.backend.get_doc(_pipeline_path(state, pid)) is None:
+        raise NotFound(f"pipeline not found: {pid!r} — call register_pipeline first")
+    vid = str(version).strip()
+    base = state.backend.get_doc(_version_path(state, pid, slugify(vid) or vid))
+    if base is None:
+        have = [v["version"] for v in list_pipeline_versions(state, pid)]
+        raise NotFound(f"version {vid!r} of {pid!r} not found — registered: {have}")
+    target = str(new_version).strip() if new_version is not None else vid
+    if not target:
+        raise ValueError("new_version is empty")
+    in_place = target == vid
+    if in_place and (base.get("run_count") or 0) > 0:
+        raise ValueError(
+            f"version {vid!r} of {pid!r} is named by {base['run_count']} run(s) "
+            f"(last {base.get('last_run_at')}) — it cannot be edited in place. Send the same "
+            f"patch with new_version=\"<next version>\": that version is {vid} plus the patch, "
+            f"and the runs keep meaning what they meant.")
+
+    fields = {k: v for k, v in (("description", description), ("engine_version", engine_version),
+                                ("commit", commit)) if v is not None}
+    if not any((processes, edges, params, remove_processes, remove_edges, remove_params, fields)):
+        raise ValueError("nothing to change: give processes, edges, params, a remove_* list, "
+                         "description, engine_version or commit")
+
+    changed: dict = {"version": target, "from_version": vid,
+                     "processes": {"added": [], "changed": [], "removed": []},
+                     "edges": {"added": [], "changed": [], "removed": []},
+                     "params": {"added": [], "changed": [], "removed": []}}
+
+    # ── steps ──
+    steps = [dict(p) for p in base.get("processes") or []]
+    for gone in remove_processes or []:
+        key = _norm(gone, "process name")
+        if not any(p["name"] == key for p in steps):
+            raise ValueError(f"no step {key!r} in version {vid!r} — it has: {[p['name'] for p in steps]}")
+        steps = [p for p in steps if p["name"] != key]
+        changed["processes"]["removed"].append(key)
+    for patch in processes or []:
+        if isinstance(patch, str):
+            patch = {"name": patch}
+        if not isinstance(patch, dict) or not str(patch.get("name") or "").strip():
+            raise ValueError("every entry of processes needs a name: it is what the entry is merged by")
+        patch = dict(patch)
+        after = patch.pop("after", None)
+        key = _norm(patch["name"], "process name")
+        patch["name"] = key
+        at = next((i for i, p in enumerate(steps) if p["name"] == key), None)
+        if at is not None:
+            steps[at] = {**steps[at], **patch}
+            changed["processes"]["changed"].append(key)
+        else:
+            where = len(steps)
+            if after is not None:
+                anchor = _norm(after, "after")
+                found = next((i for i, p in enumerate(steps) if p["name"] == anchor), None)
+                if found is None:
+                    raise ValueError(f"step {key!r} is to go after {anchor!r}, which is not a step of "
+                                     f"this version — it has: {[p['name'] for p in steps]}")
+                where = found + 1
+            steps.insert(where, patch)
+            changed["processes"]["added"].append(key)
+
+    # ── edges ──
+    gone_steps = set(changed["processes"]["removed"])
+    links = []
+    for edge in base.get("edges") or []:
+        if edge.get("from") in gone_steps or edge.get("to") in gone_steps:
+            changed["edges"]["removed"].append(_edge_name(edge))
+        else:
+            links.append(dict(edge))
+    for gone in remove_edges or []:
+        if isinstance(gone, str) and "->" in gone:
+            src, dst = (part.strip() for part in gone.split("->", 1))
+            gone = {"from": src, "to": dst}
+        ends = (_norm((gone or {}).get("from", ""), "edge 'from'"), _norm((gone or {}).get("to", ""), "edge 'to'"))
+        if not any((e["from"], e["to"]) == ends for e in links):
+            raise ValueError(f"no edge {ends[0]} → {ends[1]} in version {vid!r} — it has: "
+                             f"{[_edge_name(e) for e in links]}")
+        links = [e for e in links if (e["from"], e["to"]) != ends]
+        changed["edges"]["removed"].append(f"{ends[0]} → {ends[1]}")
+    for patch in edges or []:
+        if not isinstance(patch, dict):
+            raise ValueError("every entry of edges is {\"from\": …, \"to\": …, \"format\": …}")
+        ends = (_norm(patch.get("from", ""), "edge 'from'"), _norm(patch.get("to", ""), "edge 'to'"))
+        patch = {**patch, "from": ends[0], "to": ends[1]}
+        at = next((i for i, e in enumerate(links) if (e["from"], e["to"]) == ends), None)
+        if at is not None:
+            links[at] = {**links[at], **patch}
+            changed["edges"]["changed"].append(_edge_name(patch))
+        else:
+            links.append(patch)
+            changed["edges"]["added"].append(_edge_name(patch))
+
+    # ── parameters ──
+    settings = [dict(p) for p in base.get("params") or []]
+    for gone in remove_params or []:
+        key = str(gone or "").strip()
+        if not any(p["name"] == key for p in settings):
+            raise ValueError(f"no parameter {key!r} in version {vid!r} — it has: {[p['name'] for p in settings]}")
+        settings = [p for p in settings if p["name"] != key]
+        changed["params"]["removed"].append(key)
+    for patch in params or []:
+        if not isinstance(patch, dict) or not str(patch.get("name") or "").strip():
+            raise ValueError("every entry of params needs a name: it is what the entry is merged by")
+        key = str(patch["name"]).strip()
+        patch = {**patch, "name": key}
+        at = next((i for i, p in enumerate(settings) if p["name"] == key), None)
+        if at is not None:
+            settings[at] = {**settings[at], **patch}
+            changed["params"]["changed"].append(key)
+        else:
+            settings.append(patch)
+            changed["params"]["added"].append(key)
+    if fields:
+        changed["fields"] = sorted(fields)
+
+    # Registered through the one door: the same normalising, the same refusal
+    # of an edge to a step that is not there, the same rule about a version a
+    # run has named. Nothing is written before that has passed.
+    out = register_pipeline_version(
+        state, pid, target, processes=steps, edges=links, params=settings,
+        engine_version=fields.get("engine_version", base.get("engine_version")),
+        description=fields.get("description", base.get("description")),
+        commit=fields.get("commit", base.get("commit")),
+        overwrite=in_place)
+    return {"changed": changed, **out}
+
+
 def _one_line(text: str | None, limit: int = 110) -> str:
     """The first line of a description, cut at a sentence when it is long."""
     line = next((ln.strip() for ln in (text or "").splitlines() if ln.strip()), "")

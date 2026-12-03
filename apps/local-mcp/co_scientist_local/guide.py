@@ -10,7 +10,7 @@ only) and refers the agent here on every session start.
 """
 from __future__ import annotations
 
-GUIDE_VERSION = "2026-12-02"
+GUIDE_VERSION = "2026-12-03"
 
 
 def installed_skills_block(inv: dict | None) -> str:
@@ -215,6 +215,13 @@ project you run it in, and per-project copies would drift.
   everything that can change — the process graph, the parameters, and the FORMAT
   on each edge (`{"from":"star","to":"featurecounts","format":"bam"}`), which
   is what you need when wiring a new dataset in.
+- **To change one step, edge or parameter, send only that**:
+  `update_pipeline_version(name, version, new_version=, processes=[{…}], …)`
+  merges by name and replies with what changed. `new_version` makes the result
+  a new version and leaves the old one as it is — the way to change a version
+  runs already name. Never resend a whole graph for one entry: a 17 KB tool
+  input was cut short on its way out and refused as bad JSON, and the step it
+  carried went into the notes instead of the graph.
 - **Versions are immutable.** "Produced by v3.14.0" is a methods-section claim,
   so `overwrite=True` exists only to fix a mis-registration.
 - **A rule written as a parameter says what enforces it.** `enforced_by` (the
