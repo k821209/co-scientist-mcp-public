@@ -274,8 +274,33 @@ def _outside_parentheses(sent: str, start: int) -> bool:
 # reviewer's own words. `run_on` fired on a 55-word quoted comment we are not
 # allowed to edit. Threshold rather than any-italics: a letter may italicise a
 # gene name inside its own sentence, and that sentence should still be checked.
-_ITALIC_SPAN = re.compile(r"(?<!\*)\*([^*\n]{4,})\*(?!\*)")
+_STARS = re.compile(r"\*+")
 _QUOTED_SHARE = 0.6
+
+
+def _italic_chars(line: str) -> int:
+    """How many characters of `line` are set in italics (`*…*`, `***…***`,
+    and italics opened inside bold: `**1.1. *the reviewer's point***`).
+
+    The marks are paired in the order they come, the way markdown pairs them.
+    A pattern that wanted four characters between two marks skipped `*E3*` and
+    paired its closing mark with the next name's opening one, so "*E3*, *E9*
+    and *Tof11* are recovered by both methods …; *J* is recovered by neither"
+    read as one italic run: 10 of 902 lines of the authors' own prose in three
+    real papers were exempted as quotations, and a reviewer's point set as
+    `**1.1. *…***` was not."""
+    inside = 0
+    opened: int | None = None
+    for m in _STARS.finditer(line):
+        if len(m.group()) % 2 == 0:          # ** is bold: it does not open or close italics
+            continue
+        if opened is None:
+            if line[m.end():m.end() + 1].strip():      # an opening mark touches the word after it
+                opened = m.end()
+        elif line[m.start() - 1].strip():              # a closing mark touches the word before it
+            inside += len(line[opened:m.start()].replace("*", ""))
+            opened = None
+    return inside
 
 
 def _is_quoted_source(line: str) -> bool:
@@ -284,8 +309,7 @@ def _is_quoted_source(line: str) -> bool:
     stripped = line.strip()
     if len(stripped) < 12:
         return False
-    inside = sum(len(m.group(1)) for m in _ITALIC_SPAN.finditer(stripped))
-    return inside / len(stripped) >= _QUOTED_SHARE
+    return _italic_chars(stripped) / len(stripped) >= _QUOTED_SHARE
 
 
 # "Major 3" with nobody's name on it. In a response letter whose OWN sections are
@@ -1393,6 +1417,11 @@ def lint_manuscript(state, slug: str) -> dict:
             + (f"`terminology.candidates` lists {groups} group(s) of names that share a "
                "word, as a place to look" if groups else
                "No two names used five times or more share a word"))
+    if any(_doc_profile.is_correspondence(sec.get("key", ""), paper) for sec in sections):
+        not_assessed.append(
+            "this is a letter, and what it quotes was NOT compared with the manuscript — "
+            "check_letter_quotes does that (a letter kept as its own paper has to be told "
+            "which manuscript it answers for)")
     return {
         "slug": slug,
         "duplication": duplication,

@@ -138,6 +138,21 @@ find. Expect contradiction as often as duplication.
 And: **new results live in the manuscript.** The letter says what changed and
 where; it does not re-derive the finding.
 
+## Step 2a — what the letter quotes is in the manuscript (`check_letter_quotes`)
+
+A letter is drafted while the manuscript is still moving, so a sentence it quotes
+as "we now write …" is often edited once more afterwards, and the reviewer then
+looks for wording that is not there. Run `check_letter_quotes` after the LAST
+edit to the manuscript, and again if the manuscript changes after that. A letter
+kept as a paper of its own has to be told which manuscript it answers for.
+
+- `differs` is the list to clear: decide which side is right, and change that one.
+- `nowhere` and `still_there` are read once each — a sentence that was cut, a
+  replacement that was not made everywhere, or someone else's words (a reviewer's
+  phrase that was never registered in Step 0, the title as it was submitted).
+- It compares words in quotation marks and nothing else. "We added this to the
+  Discussion" with nothing quoted is still yours to open the Discussion for.
+
 ## Step 2b — check the letter from the reviewer's side (`/reviewer-frame-check`)
 
 The audit above is you checking your own writing, and it has a ceiling: you cannot

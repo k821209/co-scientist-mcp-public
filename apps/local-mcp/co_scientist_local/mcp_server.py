@@ -46,6 +46,7 @@ from .tools import plan as _plan
 from .tools import secrets as _secrets
 from .tools import authors as _authors
 from .tools import affiliations as _affiliations
+from .tools import letter_quotes as _letter_quotes
 from .tools import manuscript_lint as _manuscript_lint
 from .tools import legend_lint as _legend_lint
 from .tools import images as _images
@@ -3314,6 +3315,46 @@ def build_mcp(state: State) -> FastMCP:
         SUPPRESSED_BY_PROFILE rather than dropped — read it before treating a
         clean result as clean."""
         return _manuscript_lint.lint_manuscript(state, slug)
+
+    @mcp.tool()
+    def check_letter_quotes(slug: str, manuscript_slug: str | None = None) -> dict[str, Any]:
+        """Is what a response or cover letter puts in quotation marks actually
+        in the manuscript? Run it after the last edit to the manuscript, before
+        the letter is called final: a letter is drafted while the text is still
+        moving, and a sentence it quotes as "we now write …" is often edited
+        once more afterwards. The reviewer then looks for wording that is not
+        there.
+
+        `slug` is the paper holding the letter. A letter kept as a paper of its
+        own needs `manuscript_slug` — the manuscript is never guessed from a
+        name, and without it the reply is `clean: None` with the project's
+        papers listed. A letter kept as a section is compared with the sections
+        beside it.
+
+        Each quotation is looked for in the manuscript (section text and
+        headings, title, abstract, figure and table titles, captions, legends,
+        table cells), then in the reviewers' words (registered reviewer
+        comments, and the letter's own italic lines), then in wording a
+        resolved comment replaced. `found` counts where they were. Markup,
+        capitals, quotation-mark and dash style and citations are not
+        differences; `{fig:3}` matches "Figure 3"; "…" inside a quotation joins
+        pieces that must appear in order in one passage.
+
+        `not_found` is the work list. `kind: "differs"` carries `closest` — the
+        passage it most resembles, with `letter_has` / `manuscript_has` naming
+        the words on each side that the other lacks: decide which side is
+        right, then change the letter or the manuscript. `kind: "nowhere"` has
+        no neighbour: the sentence was cut, or was never written.
+        `placeholders` are unanswered-comment markers left in the letter.
+
+        `summary.clean` is tri-state — None when there was no letter, no
+        manuscript text, or no manuscript named; `not_assessed` says which. It
+        also says what a pass does not cover: quotations shorter than four
+        words are counted in `skipped_short` and not judged, and the file that
+        was submitted is not read. A quotation of someone else's work (a paper,
+        the journal's guidelines) will be listed as `nowhere`; that one is
+        yours to dismiss."""
+        return _letter_quotes.check_letter_quotes(state, slug, manuscript_slug)
 
     @mcp.tool()
     def lint_legends(slug: str) -> dict[str, Any]:
