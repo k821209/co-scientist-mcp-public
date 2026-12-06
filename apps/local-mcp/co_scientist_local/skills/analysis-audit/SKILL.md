@@ -26,6 +26,25 @@ The agent does the scan itself — grep each script for:
 - `/Users/`, `/home/`, `C:\\`  → absolute paths
 - `sk-`, `AIza`, `ghp_`, long hex strings  → keys / secrets
 - bare numeric literals in filter/threshold positions
+- in a script that writes a figure, a cap or a draw between the table and
+  the plot: `.sample(`, `random.choice(`, `[:N]`, `.head(N)`  → the figure
+  shows part of the data
+
+**A figure that shows part of the data** is a `warn` with four questions, and
+the answers go in the triage table. A top-N display (the ten largest hubs) is
+a choice the legend already names, not a draw — skip it.
+
+1. Is a number printed on the panel, or a fitted line, computed on the draw?
+   Compute it on every row and draw the subset; a correlation of 20,000
+   sampled points is not the correlation of the table.
+2. Is the draw random, or the first N rows? The first N are the file's order.
+3. Is the draw seeded? Without a seed the figure cannot be made again.
+4. Does the legend say how many are drawn of how many? Read it with
+   `get_figure(slug, n)`; if not, that is a sentence to add.
+
+(Measured 2026-12-07 on 57 figure scripts: 8 drew part of their data; in 2
+the printed statistic or trend line came from the draw, 1 took the first 200
+rows of one arm against all rows of the other, 1 drew with no seed.)
 
 Produce a triage table. **Don't auto-fix block-level issues** — the
 user refactors them (parametrize paths, move secrets to env vars).
@@ -100,8 +119,7 @@ Where the user wants a durable contract, write an
 ```
 
 The `comparison` type is for the pairs in Pass 2 step 6 whose other side has
-no run to
-diff: it freezes both sides' provenance and the slot judgement next to the
+no run to diff: it freezes both sides' provenance and the slot judgement next to the
 numbers, so a re-run that moves `ours` **breaks the sentinel** and the pair is
 re-judged instead of re-remembered six months later. Where both sides ARE runs
 of one analysis, `compare_run_params` is the contract and no sentinel is
