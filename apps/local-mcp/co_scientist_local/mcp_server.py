@@ -4424,15 +4424,20 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         video_id: str, title: str | None = None, description: str | None = None,
         aspect_ratio: str | None = None, fps: float | None = None,
         duration_s: float | None = None, pipeline: str | None = None,
+        line_max_chars: int | None = None,
     ) -> dict[str, Any]:
         """Change a video's metadata — only the fields you pass; the file,
         chunk rows and comments stay. Use this for a description or a
         duration; `add_video(overwrite=True)` is for replacing the FILE.
         `pipeline=` names the registered pipeline that generates its rows
-        (see `add_video`)."""
+        (see `add_video`). `line_max_chars=` is how long a row's spoken
+        `line` may be for this video's generator (characters, spaces left
+        out): a row over it says so in `line_over` and at the head of its
+        `next`. The number is the pipeline's — take it from there."""
         return _videos.update_video(
             state, video_id, title=title, description=description,
-            aspect_ratio=aspect_ratio, fps=fps, duration_s=duration_s, pipeline=pipeline)
+            aspect_ratio=aspect_ratio, fps=fps, duration_s=duration_s, pipeline=pipeline,
+            line_max_chars=line_max_chars)
 
     @mcp.tool()
     def delete_video(video_id: str, delete_chunks: bool = False) -> dict[str, Any]:
@@ -4463,6 +4468,7 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         seed: int | None = None, notes: str | None = None, status: str = "ok",
         first_image: str | None = None, last_image: str | None = None,
         render: bool | None = None, user_approved: bool = False,
+        line: str | None = None, t_seconds: float | None = None,
     ) -> dict[str, Any]:
         """Register chunk `n` (ONE shot) of a video: its prompt, its file, whether
         it continues from the previous chunk's last frame (`continuous`; off =
@@ -4486,12 +4492,22 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         with `user_approved=True` when the user approved it IN CHAT ("ㄱㄱ",
         "go") — that flag is your statement that they did; never pass it to
         get past the gate. `render` is not approval: it is the "generate
-        this next" mark."""
+        this next" mark. What let a file through is kept on the row and can
+        be read back later: `approved_by` ("go" = GO was on in the tab,
+        "chat" = you passed `user_approved`, "ungated" = the video has no
+        keyframes), `approved_at`, and `approved_version` — the file version
+        it is the approval OF.
+
+        `line` is what is SPOKEN in the shot, kept apart from the prompt so
+        it can be counted (`line_chars`; over the video's `line_max_chars`
+        the row says so) and edited by itself. `t_seconds` is where the shot
+        is in the finished video — for a video whose rows are only some of
+        its shots. Both are kept when you do not pass them."""
         return _videos.add_video_chunk(
             state, video_id, n, prompt=prompt, local_path=local_path,
             continuous=continuous, metrics=metrics, seed=seed, notes=notes, status=status,
             first_image=first_image, last_image=last_image, render=render,
-            user_approved=user_approved)
+            user_approved=user_approved, line=line, t_seconds=t_seconds)
 
     @mcp.tool()
     def update_video_chunk(
@@ -4500,16 +4516,21 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         metrics: dict[str, Any] | None = None, seed: int | None = None,
         notes: str | None = None, render: bool | None = None,
         first_image: str | None = None, last_image: str | None = None,
+        line: str | None = None, t_seconds: float | None = None,
     ) -> dict[str, Any]:
         """Patch a chunk row without touching its file — `status` is ok |
         regenerate | draft ("regenerate" is the to-do mark); `render` is the
         GO toggle (generate this row on the next render); `first_image` /
         `last_image` attach or replace the boundary keyframes (local paths)
-        without re-sending the prompt. Only the fields you pass change."""
+        without re-sending the prompt; `line` is the spoken line (an empty
+        string takes it away) and `t_seconds` the shot's place in the
+        finished video. Only the fields you pass change. Turning `render`
+        off after a row is generated loses nothing: how its file was
+        approved is on the row (`approved_by`)."""
         return _videos.update_video_chunk(
             state, video_id, n, prompt=prompt, continuous=continuous, status=status,
             metrics=metrics, seed=seed, notes=notes, render=render,
-            first_image=first_image, last_image=last_image)
+            first_image=first_image, last_image=last_image, line=line, t_seconds=t_seconds)
 
     @mcp.tool()
     def list_video_chunks(
@@ -4537,7 +4558,15 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         aimed. Generate only rows with `render` true; read
         `list_video_comments(video_id, chunk=n, status=None)` for the notes
         on one, resolved ones included. `fields=["n","render","last_image_blob"]`
-        narrows each row when the prompts make the full list long.
+        narrows each row when the prompts make the full list long; a name no
+        row has is refused, with the names a row does have.
+
+        How the row's FILE got through the GO gate is on it, and stays after
+        GO is turned off: `approved_by` ("go" | "chat" | "ungated"),
+        `approved_at`, `approved_version` (compare with `version`). A row
+        with a `line` has `line_chars`, and `line_over` when that is past
+        the video's `line_max_chars`; `t_seconds` is the shot's place in the
+        finished video.
 
         The `…_blob` values and `first_image_effective` are keys in CLOUD
         storage ("projects/<id>/videos/…"), not paths on this machine: do not

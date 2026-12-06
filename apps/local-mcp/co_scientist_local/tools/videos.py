@@ -177,9 +177,16 @@ def update_video(state: State, video_id: str, **fields) -> dict:
     if state.backend.get_doc(path) is None:
         raise NotFound(f"video not found: {video_id!r}")
     allowed = {k: v for k, v in fields.items()
-               if k in {"title", "description", "aspect_ratio", "fps", "duration_s", "pipeline"} and v is not None}
+               if k in {"title", "description", "aspect_ratio", "fps", "duration_s", "pipeline",
+                        "line_max_chars"} and v is not None}
     if not allowed:
-        raise ValueError("give at least one of title, description, aspect_ratio, fps, duration_s, pipeline")
+        raise ValueError("give at least one of title, description, aspect_ratio, fps, duration_s, pipeline, "
+                         "line_max_chars")
+    if "line_max_chars" in allowed:
+        limit = allowed["line_max_chars"]
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("line_max_chars is how many characters (spaces left out) a row's `line` may have "
+                             f"— a whole number, 1 or more; got {limit!r}")
     if "pipeline" in allowed:
         allowed["pipeline"] = _pipelines.registered(state, allowed["pipeline"])
     if "aspect_ratio" in allowed and allowed["aspect_ratio"] not in _VALID_ASPECT:
@@ -445,7 +452,7 @@ def what_next(row: dict, pipeline: str | None = None) -> tuple[str, str]:
     return "has_file", f"HAS A FILE (version {version}). Nothing to do unless the user asks."
 
 
-def _told(row: dict, pipeline: str | None = None) -> dict:
+def _told(row: dict, pipeline: str | None = None, line_max: int | None = None) -> dict:
     """A chunk row as an agent is shown it: what it needs first, then the row.
 
     `status` is the user's verdict on the FILE. Of a row with no file, the
@@ -454,11 +461,39 @@ def _told(row: dict, pipeline: str | None = None) -> dict:
     """
     file_state, said = what_next(row, pipeline)
     rest = {k: v for k, v in row.items() if k not in ("n", "blob_note")}
+    # Present on every row, empty or not: a field that is merely unset must
+    # not look like a field that does not exist (rows stored before these
+    # were added have none of them).
+    for key in _LATER_FIELDS:
+        rest.setdefault(key, None)
+    chars = line_chars(rest.get("line"))
+    rest["line_chars"] = chars
+    over = None
+    if chars is not None and line_max and chars > line_max:
+        over = f"{chars} characters, over this video's limit of {line_max}"
+        said = f"THE LINE IS TOO LONG: {over} (`line_max_chars`). Shorten `line` before generating. " + said
+    rest["line_over"] = over
     out = {"n": row.get("n"), "file_state": file_state, "next": said,
            **({"blob_note": BLOB_NOTE} if _names_stored_file(rest) else {}), **rest}
     if file_state == "no_file" and out.get("status") == "ok":
         out["status"] = None
     return out
+
+
+# Added to the row after rows existed (feedback bfa1f28899ef): how the file on
+# it was let through the GO gate, the line spoken in it, and where the shot is
+# in the finished video.
+_LATER_FIELDS = ("approved_by", "approved_at", "approved_version", "line", "t_seconds")
+
+
+def line_chars(line: str | None) -> int | None:
+    """How long a spoken line is: its characters, spaces left out. None for no
+    line. What a generator can say in one chunk is a count of this kind; the
+    limit itself is the video's (`line_max_chars`), because it is the
+    pipeline's and not the same for every generator."""
+    if not line or not line.strip():
+        return None
+    return sum(1 for ch in line if not ch.isspace())
 
 
 # A storage key has no scheme and no leading slash — "projects/<pid>/videos/…"
@@ -490,7 +525,8 @@ def add_video_chunk(
     local_path: str | None = None, continuous: bool = True,
     metrics: dict | None = None, seed: int | None = None, notes: str | None = None,
     status: str = "ok", first_image: str | None = None, last_image: str | None = None,
-    render: bool | None = None, user_approved: bool = False, _frame_runner=None,
+    render: bool | None = None, user_approved: bool = False,
+    line: str | None = None, t_seconds: float | None = None, _frame_runner=None,
 ) -> dict:
     """Register (or regenerate) chunk `n` of a video. A row is ONE SHOT; the
     joined file of the whole scene is never a row — it goes on the video
@@ -507,7 +543,15 @@ def add_video_chunk(
     `first_image` / `last_image` with no `local_path`, let the user judge
     them in the tab, and generate only the rows whose `render` (GO) is on.
     A continuous chunk needs only `last_image`: its first frame IS the
-    previous chunk's last."""
+    previous chunk's last.
+
+    `line`: what is SPOKEN in the shot, apart from the prompt that describes
+    it — so it can be counted (`line_chars`, against the video's
+    `line_max_chars`) and edited by itself. `t_seconds`: where the shot is in
+    the finished video, for a video whose rows are only some of its shots.
+    Both are kept when not given. How the row's file got through the GO gate
+    is recorded with it (`approved_by`, `approved_at`, `approved_version`)."""
+    t_seconds = _seconds(t_seconds)
     if state.backend.get_doc(_video_path(state, video_id)) is None:
         raise NotFound(f"video not found: {video_id!r}")
     if not prompt or not prompt.strip():
@@ -535,12 +579,24 @@ def add_video_chunk(
     # gating only rows that already had keyframes let a brand-new row with a
     # file straight through, which read as random (feedback 8d13ce57cd2a).
     # `render` is not the approval — it is the "generate this next" mark.
-    if local_path and not user_approved and not (existing or {}).get("render"):
-        in_keyframe_flow = (existing or {}).get("first_image_blob") or (existing or {}).get("last_image_blob") \
+    #
+    # And what let the file through is KEPT on the row. The gate used to take
+    # the claim and store nothing: GO is turned off once a row is rendered,
+    # so a file was left with no word of whether it was made on an approval,
+    # and the next session had nothing to go by (feedback bfa1f28899ef).
+    #   "go"      GO was on in the tab when the file was registered
+    #   "chat"    the caller passed user_approved=True
+    #   "ungated" the video had no keyframes: the gate did not apply
+    approved_by = None
+    if local_path:
+        in_keyframe_flow = bool(
+            (existing or {}).get("first_image_blob") or (existing or {}).get("last_image_blob")
             or first_image or last_image or any(
                 c.get("first_image_blob") or c.get("last_image_blob")
-                for _, c in state.backend.list_collection(_chunks_path(state, video_id)))
-        if in_keyframe_flow:
+                for _, c in state.backend.list_collection(_chunks_path(state, video_id))))
+        go_on = bool((existing or {}).get("render"))
+        approved_by = "go" if go_on else "chat" if user_approved else None if in_keyframe_flow else "ungated"
+        if approved_by is None:
             raise ValueError(
                 f"chunk {n}: GO is off. This video is in the keyframe flow, so a generated "
                 "file is registered only for a row the user approved — GO on in the Video tab "
@@ -598,12 +654,19 @@ def add_video_chunk(
         # video already made keeps whatever it had.
         "render": (bool(render) if render is not None
                    else (existing.get("render", False) if existing else False)),
+        # Of the FILE on the row, and of that version of it: an edit to the
+        # prompt or a new keyframe leaves it as it was.
+        "approved_by": approved_by if local_path else prev.get("approved_by"),
+        "approved_at": now if local_path else prev.get("approved_at"),
+        "approved_version": version if local_path else prev.get("approved_version"),
+        "line": (line.strip() or None) if line is not None else prev.get("line"),
+        "t_seconds": t_seconds if t_seconds is not None else prev.get("t_seconds"),
         "created_at": existing.get("created_at", now) if existing else now,
         "updated_at": now,
     }
     state.backend.set_doc(path, doc)
     video = state.backend.get_doc(_video_path(state, video_id)) or {}
-    return {**_told(doc, video.get("pipeline")), "video_id": video_id,
+    return {**_told(doc, video.get("pipeline"), video.get("line_max_chars")), "video_id": video_id,
             "join": join_state(video, list_video_chunks(state, video_id))}
 
 
@@ -620,10 +683,15 @@ def update_video_chunk(
     path = _chunk_path(state, video_id, n)
     if state.backend.get_doc(path) is None:
         raise NotFound(f"chunk {n} not found for video {video_id!r}")
-    unknown = set(fields) - {"prompt", "continuous", "status", "metrics", "seed", "notes", "render"}
+    unknown = set(fields) - {"prompt", "continuous", "status", "metrics", "seed", "notes", "render",
+                             "line", "t_seconds"}
     if unknown:
         raise ValueError(f"update_video_chunk does not take {sorted(unknown)}")
     allowed = {k: v for k, v in fields.items() if v is not None}
+    if "line" in allowed:
+        allowed["line"] = allowed["line"].strip() or None      # an empty line takes it away
+    if "t_seconds" in allowed:
+        allowed["t_seconds"] = _seconds(allowed["t_seconds"])
     existing = state.backend.get_doc(path) or {}
     if first_image is not None:
         allowed["first_image_blob"] = _upload_image(
@@ -642,7 +710,16 @@ def update_video_chunk(
     allowed["updated_at"] = now_iso()
     state.backend.update_doc(path, allowed)
     video = state.backend.get_doc(_video_path(state, video_id)) or {}
-    return _told(state.backend.get_doc(path), video.get("pipeline"))
+    return _told(state.backend.get_doc(path), video.get("pipeline"), video.get("line_max_chars"))
+
+
+def _seconds(value) -> float | None:
+    """A place in the video: seconds from its start. None stays None."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise ValueError(f"t_seconds is seconds from the start of the video — a number, 0 or more; got {value!r}")
+    return float(value)
 
 
 _CHUNK_IMAGE_WHICH = ("start", "first", "last", "tail")
@@ -748,10 +825,30 @@ def list_video_chunks(
             prev_last, prev_source = r.get("last_image_blob"), "previous_keyframe"
     # What each row needs, and from whom — first in the row, and kept when the
     # row is narrowed: it is what a narrowed read ("which rows have GO?") is for.
-    rows = [_told(r, video.get("pipeline")) for r in rows]
+    rows = [_told(r, video.get("pipeline"), video.get("line_max_chars")) for r in rows]
     if fields:
+        # A name no row has is refused, by name. It used to be dropped: asked
+        # for seven fields, the list answered with six and said nothing, and
+        # "not stored" could not be told from "not listed" (feedback
+        # bfa1f28899ef). Known = what the rows themselves carry, so the list
+        # cannot fall behind a field added later.
+        known = set(_ROW_FIELDS).union(*(r.keys() for r in rows))
+        unknown = sorted(set(fields) - known)
+        if unknown:
+            hint = (" (`user_approved` is the argument a file is registered with; what was recorded of it "
+                    "is `approved_by`, `approved_at`, `approved_version`.)" if "user_approved" in unknown else "")
+            raise ValueError(f"list_video_chunks: a chunk row has no field {unknown}.{hint} "
+                             f"A row has: {sorted(known)}")
         rows = [_narrowed(r, set(fields)) for r in rows]
     return rows
+
+
+# What a row carries when the video has no rows to read it off.
+_ROW_FIELDS = ("n", "file_state", "next", "prompt", "blob_path", "continuous", "status", "metrics", "seed", "notes",
+               "version", "render", "first_image_blob", "last_image_blob", "last_frame_blob", "first_image_at",
+               "last_image_at", "file_at", "created_at", "updated_at", "open_comments", "first_image_effective",
+               "first_image_from", "first_image_source", "first_image_missing", "line_chars", "line_over",
+               *_LATER_FIELDS)
 
 
 def join_state(video: dict, chunks: list[dict]) -> dict:
