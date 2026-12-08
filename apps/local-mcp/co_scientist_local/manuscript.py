@@ -181,9 +181,11 @@ DEFAULT_SECTIONS: list[tuple[str, str]] = [
     ("conclusion", "Conclusion"),
 ]
 
-# Document types. Only "paper" gets the canonical section scaffold; reports and
-# other docs start empty so the author structures them freely.
-DOC_TYPES = ("paper", "report", "other")
+# Document types. Only "paper" gets the canonical section scaffold; the others
+# start empty — a proposal's form is the call's, a report's is its author's.
+# "proposal" is its own value (2026-12-08) because it is written to its own
+# rules and had nowhere to be stored: every one of them was a "report".
+DOC_TYPES = ("paper", "proposal", "report", "other")
 
 
 def sections_for_doc_type(doc_type: str) -> list[tuple[str, str]]:

@@ -1,6 +1,6 @@
 """Numbered citations for the python-docx export path, which has no citeproc.
 
-A report or proposal (`doc_type="report"` / `"other"`) renders .docx natively
+A report or proposal (any `doc_type` but "paper") renders .docx natively
 so Hancom opens it and the author keeps a free structure — and until now that
 path had no citation renderer at all: every `{doi:…}` marker went into the
 .docx as the literal string, and the only notice was a warning that appeared

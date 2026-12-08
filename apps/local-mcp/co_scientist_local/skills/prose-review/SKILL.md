@@ -16,8 +16,9 @@ does that.
 ## Which reader: a journal, or the office a report goes to
 
 `get_paper_state(slug)` says which. A journal manuscript (`doc_type` `paper`)
-is read by `journal-copyedit` against §1–§6 below. **Anything else — a
-commissioned-work report, a proposal, an operating plan — is read by
+is read by `journal-copyedit` against §1–§6 below. **Anything else (`proposal`,
+`report`, `other`) — a commissioned-work report, a proposal, an operating
+plan — is read by
 `report-copyedit`, and what to look for is `REPORT-REGISTER.md` in this
 directory, not §1–§6.** Read it before the pass.
 

@@ -10,7 +10,7 @@ only) and refers the agent here on every session start.
 """
 from __future__ import annotations
 
-GUIDE_VERSION = "2026-12-03"
+GUIDE_VERSION = "2026-12-08"
 
 
 def installed_skills_block(inv: dict | None) -> str:
@@ -772,6 +772,37 @@ Register a dataset the first time you locate it. That is the moment the path,
 the id format and the join keys are all in front of you.
 
 {stub_pipelines}
+
+## Paper, proposal, report — settle the kind before the first sentence
+
+Every document has a stored kind, `doc_type`, and the kinds are written to
+different rules:
+
+| kind | who receives it | what it is about | so it is written with |
+|---|---|---|---|
+| `paper` | a journal's referees | work that was done | the six sections and their contracts, journal register, `/cold-read`, the journal's copy-editor |
+| `proposal` | a funder's review panel, scoring against the call | work NOT yet done | the call's own form, a figure decided for each part (`/paper-writing` says where), the office reader of `/prose-review` |
+| `report` | an office or a person | work done, or how something is done | whatever structure serves that reader, the same office reader |
+
+A document written under the wrong kind is not fixed by editing; it is
+rewritten. Measured on this account (2026-12-08, 198 documents): four of the
+45 stored or read as papers were a business plan, an advisory opinion — written into
+Introduction, Methods, Results and Discussion — and two reviewer reports.
+
+**What settles the kind:** what the user called it when they asked, who
+receives it, a call or a form or a target journal already in the project. A
+title does not, and neither does the word a tool happens to use ("paper" is
+this harness's word for every document). **When none of those settles it, ask
+the user before creating or drafting anything** — one question, saying what
+you saw and what each answer changes. That is why `create_paper` has no
+default kind.
+
+The answer is stored, so it is asked once: `update_paper(slug, doc_type=…)`,
+also when the answer is the kind already stored. When a title names one kind
+and another is stored, `create_paper` and `get_paper_state` return
+`doc_type_question` on the paper: put it to the user before writing, and do
+not settle it yourself. A `report` made before `proposal` existed (2026-12-08)
+may be a proposal — when one reads as a proposal, ask, and move it.
 
 ## Figure placeholders — write the text first, shoot the screenshots later
 

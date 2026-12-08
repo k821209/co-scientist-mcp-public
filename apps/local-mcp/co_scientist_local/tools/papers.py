@@ -7,6 +7,8 @@ Paths used:
 """
 from __future__ import annotations
 
+import re
+
 from ..backends.base import NotFound
 from ..manuscript import (
     DOC_TYPES, compile_manuscript, sections_for_doc_type,
@@ -44,6 +46,56 @@ def _regenerate_manuscript(state: State, slug: str) -> None:
     state.backend.put_blob(_manuscript_blob_path(state, slug), text)
 
 
+# What the tool a session calls says when it is given no kind. The library
+# function below keeps a default for its own callers; the tool has none, because
+# a session that never thought about the kind got a journal manuscript's six
+# sections, and wrote an advisory opinion into them.
+DOC_TYPE_REQUIRED = (
+    'doc_type is required: "paper" (a manuscript for a journal or a preprint '
+    'server), "proposal" (a plan for work not yet done, sent to a funder or a '
+    'review panel — 연구개발계획서, 제안서, 신청서), "report" (work done, a manual, an '
+    'opinion, a letter — for an office or a person), or "other". Each is written '
+    'to its own rules, and only a paper is given the six journal sections. If '
+    'the request does not settle which this is, ask the user before creating '
+    'it; a title does not settle it.'
+)
+
+# Words in a TITLE that name a kind outright. Deliberately short: this decides
+# whether to ASK, never what the document is. "Review" and "case report" are
+# kinds of paper, "manual curation" is a method, and 기획서 and 계획 name
+# nothing by themselves.
+_TITLE_NAMES = (
+    ("proposal", re.compile(r"계획서|제안서|신청서|proposal", re.I)),
+    ("report", re.compile(
+        r"보고서|의견서|매뉴얼|설명서|안내서|회의록|user manual"
+        r"|(?:reviewer|progress|annual|final|interim|technical) report"
+        r"|(?:cover|response) letter", re.I)),
+)
+
+
+def doc_type_question(paper: dict) -> str | None:
+    """The question to put to the user when the title names one kind of
+    document and another is stored — or None.
+
+    None too once the user has answered for this title (`update_paper` with a
+    `doc_type`, changed or not), and for "other", which claims nothing.
+    """
+    stored = paper.get("doc_type") or "paper"
+    title = paper.get("title") or ""
+    if stored == "other" or paper.get("doc_type_answered_for") == title:
+        return None
+    named = [kind for kind, words in _TITLE_NAMES if words.search(title)]
+    if not named or stored in named:
+        return None
+    return (
+        f"The title names a {named[0]!r} and this document is stored as "
+        f"{stored!r}; the two are written to different rules. A title is not a "
+        f"verdict: if the user has not said which this is, ask before writing "
+        f"anything. Their answer goes in update_paper(slug, doc_type=…) — also "
+        f"when the answer is {stored!r}, which is what ends this question."
+    )
+
+
 def create_paper(
     state: State,
     *,
@@ -57,13 +109,13 @@ def create_paper(
 ) -> dict:
     """Create a new document and seed its sections.
 
-    `doc_type` is one of "paper", "report", "other". Only "paper" seeds the
-    canonical section scaffold (abstract/intro/methods/results/discussion/
-    conclusion); reports and other docs start with no sections so the author
-    structures them freely. doc_type also drives the export engine
-    (paper → pandoc, others → python-docx).
+    `doc_type` is one of DOC_TYPES. Only "paper" seeds the canonical section
+    scaffold (abstract/intro/methods/results/discussion/conclusion); the others
+    start with no sections so the author structures them freely. doc_type also
+    drives the export engine (paper → pandoc, others → python-docx).
 
-    Returns the created paper doc (without sections).
+    Returns the created paper doc (without sections), with `doc_type_question`
+    when the title names another kind than the one given.
     """
     if not title or not title.strip():
         raise ValueError("title is required")
@@ -121,7 +173,11 @@ def create_paper(
     _regenerate_manuscript(state, slug)
     log_event(state, slug, action="paper_created",
               detail={"title": title, "journal": journal, "doc_type": doc_type})
-    return {**paper, "dashboard_url": state.dashboard_url("papers", slug)}
+    out = {**paper, "dashboard_url": state.dashboard_url("papers", slug)}
+    question = doc_type_question(paper)
+    if question:
+        out["doc_type_question"] = question
+    return out
 
 
 # What a session-start "which papers exist?" call actually needs. The full doc
@@ -241,6 +297,9 @@ def get_paper_state(state: State, slug: str) -> dict:
                          "now mirrors into the other; update_section(slug, 'abstract') "
                          "settles it."),
             }
+    question = doc_type_question(paper)
+    if question:
+        paper["doc_type_question"] = question
     return {
         "paper": paper,
         "sections": sections,
@@ -305,6 +364,10 @@ def update_paper(
         if dt not in DOC_TYPES:
             raise ValueError(f"doc_type must be one of {DOC_TYPES}, got {doc_type!r}")
         fields["doc_type"] = dt
+        # Saying the kind is the user's answer to `doc_type_question`, also
+        # when it changes nothing. Kept with the title it was given for: a
+        # renamed document is asked about again.
+        fields["doc_type_answered_for"] = fields.get("title", existing.get("title") or "")
     state.backend.update_doc(path, fields)
     warnings: list[str] = []
     if abstract is not None:

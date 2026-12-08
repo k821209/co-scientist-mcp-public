@@ -2,7 +2,7 @@
 
 Read this instead of `SKILL.md` §1–§6 when the document is not a journal
 manuscript: a commissioned-work report, a grant or tender proposal, an
-operating plan, a self-assessment form. `doc_type` is `report` or `other`, and
+operating plan, a self-assessment form. `doc_type` is anything but `paper`, and
 the reader is an office, not a journal.
 
 ## Where the ranking comes from

@@ -9,32 +9,41 @@ description: Create a new paper or update sections of an existing one. Use when 
 
 ## Flow
 
-### Starting a new paper
+### Starting a new document
 
-1. Ask the user for title + target journal if not provided.
-2. Ask which document type this is — **논문(paper) / 보고서(report) / 기타(other)** —
-   and pass it as `doc_type`. Default to `"paper"` if the user just wants a
-   journal manuscript.
-   - `doc_type="paper"` seeds the canonical 6 sections and exports via pandoc
-     (journal citation styles, CSL).
-   - `doc_type="report"` / `"other"` start with **no sections** (you structure
-     the body freely with markdown headings) and export to **.docx via
-     python-docx** — a native file that opens cleanly in 한컴오피스/Word.
+1. **Settle which kind it is — 논문(paper) / 계획서(proposal) / 보고서(report) /
+   기타(other) — before anything is created.** Guide → *Paper, proposal,
+   report* says what settles it and what does not. When it is not settled,
+   ask the user; do not pick the likelier one and start. `create_paper` has no
+   default kind, and a `doc_type_question` in its reply goes to the user too.
+2. Ask for the title, and for a paper its target journal, if not provided.
 3. Call `mcp__scivo__create_paper(title=..., journal=..., doc_type=...)`.
 4. Suggest next steps: literature review, methods draft, etc.
 
-**A research proposal** — 연구개발계획서, 제안서, 과제 신청서, a `report` — is
-read figure-first: `PROPOSAL-FIGURES.md` before its outline is drafted. The
-one rule that cannot wait for the file: **decide each part's figure with the
-outline, and register whatever a person has to supply — a figure from the
-group's paper, a photograph of an instrument, a partner's result — as an
-empty figure slot whose caption is the request.**
+What the kind changes in this skill:
+
+- **A paper** is written to the section contracts and the journal register
+  below (§1, §2).
+- **A proposal** — 연구개발계획서, 제안서, 과제 신청서 — takes its outline from
+  the call's own form, not from the six journal sections, and §1 does not
+  apply to it. It is read figure-first: `PROPOSAL-FIGURES.md` before its
+  outline is drafted. The one rule that cannot wait for the file: **decide
+  each part's figure with the outline, and register whatever a person has to
+  supply — a figure from the group's paper, a photograph of an instrument, a
+  partner's result — as an empty figure slot whose caption is the request.**
+- **A report** or anything else is structured for whoever receives it; §1
+  does not apply to it either.
+
+For a proposal or a report, the prose is checked by the office reader of
+`/prose-review`, not by the journal's.
 
 ### Working on an existing paper
 
 1. Call `mcp__scivo__list_papers()` if the slug isn't provided.
 2. Call `mcp__scivo__get_paper_state(slug)` to see the current
-   state of all sections and the assembled manuscript.
+   state of all sections and the assembled manuscript — and which kind of
+   document it is (above). A `doc_type_question` on the paper is put to the
+   user before a sentence is drafted.
 3. For each section the user wants to write:
    - Ask any clarifying questions (target audience, key claims).
    - Draft the section content **per the Writing craft rules below**
@@ -57,6 +66,9 @@ drafting, then verify with `lint_manuscript` (below) before you call a
 section `complete`.
 
 ### 1. Section contracts — what each section INCLUDES and EXCLUDES
+
+A paper's contracts. A proposal or a report has the sections its reader's
+form gives it.
 
 Write only the content that section owns. A fact has exactly ONE home.
 

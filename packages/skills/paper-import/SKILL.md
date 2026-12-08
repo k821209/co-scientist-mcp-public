@@ -84,10 +84,16 @@ mcp__scivo__create_paper(
   authors=[...],          # parsed from the front matter if present
   journal="...",          # if the document names a target journal
   abstract="...",         # the abstract text, if found
+  doc_type="paper",       # see below — not a default
 )
 ```
 
-`create_paper` seeds the six canonical empty sections.
+For a paper, `create_paper` seeds the six canonical empty sections. **A file
+that is not a journal manuscript is not imported as one**: a proposal or a
+report keeps the headings its own form gave it (`add_section` per heading,
+skip the canonical mapping of step 3), under the kind it is. When the file and
+the request do not settle the kind, ask before creating — guide → *Paper,
+proposal, report*.
 
 ### 5. Populate the sections
 

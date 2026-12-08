@@ -129,7 +129,7 @@ appendix. Same for `![](figure:5)`. Two rules matter:
   not `![Table 8](table:8)`, unless you deliberately want to override the
   caption for this position — an authored alt REPLACES the registered legend.
 
-For a report or proposal (`doc_type="report"`), placing every table and figure
+For a report or proposal (any `doc_type` but `"paper"`), placing every table and figure
 inline this way is normally what the reader expects: a proposal whose 100 tables
 sit forty pages away from the prose that cites them does not function as a
 document.
@@ -213,8 +213,8 @@ If `rc != 0` or stderr mentions errors, surface them. Most failures are:
 
 ## Common follow-ups
 
-- "This is a proposal/report, not a paper" → the document should have
-  `doc_type="report"` (`update_paper(slug, doc_type="report")`). That switches
+- "This is a proposal/report, not a paper" → the document should have that
+  `doc_type` (`update_paper(slug, doc_type="proposal")`, or `"report"`). That switches
   the .docx engine to python-docx (Hancom-safe) and turns OFF the +100
   supplementary convention. Then place tables/figures inline (see step 4);
   A4 is already the default page size.

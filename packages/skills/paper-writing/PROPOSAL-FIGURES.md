@@ -10,10 +10,10 @@ states, and a figure from the group's own paper or a photograph of the
 instrument is evidence of it. (A user's guideline for the institutions of a
 consortium writing one proposal together, 2026-12-08.)
 
-Measured that day on this account's 29 documents of 800 words or more whose
-title or opening names a proposal or a plan: 14 had no figure; of the 12 with
-a section on capability, 2 had a figure placed in it; of the 6 with a section
-on facilities, none did; and none had used an empty figure slot.
+Measured that day on this account's 14 documents of 800 words or more whose
+title names a proposal: 7 had no figure; of the 7 with a section on
+capability, none had a figure placed in it; of the 5 with a section on
+facilities, none did; and none had used an empty figure slot.
 
 ## Decide each part's figure with the outline
 

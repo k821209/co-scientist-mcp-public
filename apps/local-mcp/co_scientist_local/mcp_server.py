@@ -380,17 +380,30 @@ def build_mcp(state: State) -> FastMCP:
         authors: list[str] | None = None,
         journal: str | None = None,
         abstract: str | None = None,
-        doc_type: str = "paper",
+        doc_type: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new document and seed sections.
+        """Create a new document. `doc_type` has NO default — say which kind.
 
-        doc_type is one of "paper", "report", "other". Only "paper" seeds the
-        canonical section scaffold (abstract/intro/methods/results/discussion/
-        conclusion); "report" and "other" start with no sections so the author
-        structures them freely. doc_type also drives export: non-paper docs
-        export to .docx via python-docx (native, Hancom-friendly) instead of
-        pandoc.
+        - "paper": a manuscript for a journal or a preprint server. Seeds the
+          six canonical sections; exports through pandoc and a journal style.
+        - "proposal": a plan for work not yet done, sent to a funder or a
+          review panel (연구개발계획서, 제안서, 신청서). No sections seeded — its
+          form is the call's.
+        - "report": work done, a manual, an opinion, a letter — for an office
+          or a person. No sections seeded.
+        - "other": none of these.
+
+        The kinds are written to different rules (/paper-writing says which),
+        and a document written under the wrong one is rewritten, not fixed. So
+        when the request does not settle the kind, ASK THE USER before calling
+        this; a title does not settle it. Non-paper kinds export to .docx via
+        python-docx (native, Hancom-friendly) instead of pandoc.
+
+        The reply carries `doc_type_question` when the title names another
+        kind than the one given: put it to the user before writing.
         """
+        if not (doc_type or "").strip():
+            raise ValueError(_papers.DOC_TYPE_REQUIRED)
         return _papers.create_paper(
             state, title=title, slug=slug, authors=authors,
             journal=journal, abstract=abstract, doc_type=doc_type,
@@ -447,7 +460,9 @@ def build_mcp(state: State) -> FastMCP:
         abstract: str | None = None,
         doc_type: str | None = None,
     ) -> dict[str, Any]:
-        """Patch a paper's metadata. doc_type is one of "paper"/"report"/"other".
+        """Patch a paper's metadata. doc_type is one of
+        "paper"/"proposal"/"report"/"other"; passing it — changed or not — is
+        the user's answer to a `doc_type_question` and ends it.
 
         `abstract` updates the metadata field and mirrors into the abstract
         section body (the text the dashboard renders and export reads).
