@@ -21,11 +21,14 @@ description: Create a new paper or update sections of an existing one. Use when 
      the body freely with markdown headings) and export to **.docx via
      python-docx** — a native file that opens cleanly in 한컴오피스/Word.
 3. Call `mcp__scivo__create_paper(title=..., journal=..., doc_type=...)`.
-4. For a `paper`, the canonical 6 sections (abstract, introduction, methods,
-   results, discussion, conclusion) are seeded automatically. For
-   `report`/`other`, add sections yourself with markdown `##` headings in the
-   body as you draft.
-5. Suggest next steps: literature review, methods draft, etc.
+4. Suggest next steps: literature review, methods draft, etc.
+
+**A research proposal** — 연구개발계획서, 제안서, 과제 신청서, a `report` — is
+read figure-first: `PROPOSAL-FIGURES.md` before its outline is drafted. The
+one rule that cannot wait for the file: **decide each part's figure with the
+outline, and register whatever a person has to supply — a figure from the
+group's paper, a photograph of an instrument, a partner's result — as an
+empty figure slot whose caption is the request.**
 
 ### Working on an existing paper
 
