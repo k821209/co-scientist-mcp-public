@@ -78,6 +78,17 @@ def _code_path(state: State, pub_id: str, code_id: str) -> str:
     return state.project_path("publications", pub_id, "passcodes", code_id)
 
 
+def _answer(doc: dict, **more) -> dict:
+    """A publication as a tool answers with it: everything but the page.
+
+    The document holds the page's source when it is small enough (`html`),
+    because that is where a visitor's browser reads it from. An answer that
+    echoed it gave back up to 700 KB to a caller that had just handed it over —
+    or, on the material path, had deliberately never read it (feedback
+    afb524785456). `size_bytes` and `sha256` say what was stored."""
+    return {**{k: v for k, v in doc.items() if k != "html"}, **more}
+
+
 def _require(state: State, pub_id: str) -> dict:
     doc = state.backend.get_doc(_pub_path(state, pub_id))
     if doc is None:
@@ -145,7 +156,7 @@ def publish_page(
         "updated_at": now,
     }
     state.backend.set_doc(_pub_path(state, pub_id), doc)
-    out = {**doc, "url": _public_url(state, pub_id)}
+    out = _answer(doc, url=_public_url(state, pub_id))
     note = page_data_note(body or "")
     if note:
         out["page_data_note"] = note
@@ -217,15 +228,27 @@ def update_publication(
         fields.update(_digest(data))
         fields["html"] = html if len(data) <= INLINE_MAX_BYTES else None
     state.backend.update_doc(_pub_path(state, pub_id), fields)
-    return {**doc, **fields, "url": _public_url(state, pub_id)}
+    return _answer({**doc, **fields}, url=_public_url(state, pub_id))
 
 
-def list_publications(state: State) -> list[dict]:
-    """Every published page in this project, newest first."""
+def list_publications(state: State, *, include_html: bool = False) -> list[dict]:
+    """Every published page in this project, newest first.
+
+    `include_html=True` adds each page's source as `html` — the one way to
+    read back a page that was typed rather than published from a material. It
+    is read from the stored file, because the document holds no copy of a page
+    over INLINE_MAX_BYTES; a page whose file is gone answers `html: None`."""
     rows = [d for _, d in state.backend.list_collection(
         state.project_path("publications"))]
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
-    return [{**r, "url": _public_url(state, r.get("pub_id", ""))} for r in rows]
+    out = []
+    for r in rows:
+        row = _answer(r, url=_public_url(state, r.get("pub_id", "")))
+        if include_html:
+            blob = state.backend.get_blob(r.get("blob_path") or "")
+            row["html"] = blob.decode("utf-8", errors="replace") if blob is not None else None
+        out.append(row)
+    return out
 
 
 # ─────────────────────────── passcodes ───────────────────────────

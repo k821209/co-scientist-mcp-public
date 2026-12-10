@@ -1582,7 +1582,8 @@ def build_mcp(state: State) -> FastMCP:
         for a reviewer page.
 
         Give exactly one of `html` (the page source) or `material_id` (an HTML
-        material already uploaded). Returns the url.
+        material already uploaded). Returns the url, with `size_bytes` and
+        `sha256` of what was stored — never the page itself.
 
         The page runs in the dashboard's origin and is handed a scoped
         `window.scivo` client — see the guide. It can read anything under its
@@ -1617,17 +1618,22 @@ def build_mcp(state: State) -> FastMCP:
         `material_id=` (or `html=`) REPLACES the page under the same url: for
         a big self-contained page, update the material (add_material
         overwrite=True) and pass its id — never read it into context and
-        hand it back. The result's `size_bytes` / `sha256` say exactly what
-        was stored; compare them with the file to catch a truncated page."""
+        hand it back. The result does not carry the page: its `size_bytes` /
+        `sha256` say exactly what was stored; compare them with the file to
+        catch a truncated page."""
         return _publications.update_publication(
             state, pub_id, html=html, material_id=material_id, title=title, active=active,
             require_passcode=require_passcode, kind=kind)
 
     @mcp.tool()
-    def list_publications() -> list[dict[str, Any]]:
-        """Every published page in this project, with its url and whether it is
-        still live."""
-        return _publications.list_publications(state)
+    def list_publications(include_html: bool = False) -> list[dict[str, Any]]:
+        """Every published page in this project, with its url, whether it is
+        still live, and the `size_bytes` / `sha256` of the stored page — not
+        the page. `include_html=True` adds each page's source as `html`: ask
+        for it only to revise a page whose source is nowhere else (one typed
+        as `html=`, not published from a material), since every page in the
+        project comes back with it."""
+        return _publications.list_publications(state, include_html=include_html)
 
     @mcp.tool()
     def add_passcode(pub_id: str, label: str) -> dict[str, Any]:
@@ -4719,11 +4725,18 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         publish_at: str | None = None, language: str | None = "ko",
         local_path: str | None = None, force: bool = False,
         playlist: str | None = None, thumbnail: str | None = None,
+        retire_previous: bool = False,
     ) -> dict[str, Any]:
         """Upload a Video-tab item to YouTube (or update metadata if already
         uploaded). Defaults to privacy='unlisted' — set 'public' ONLY after the
         user explicitly confirms; publishing is outward-facing. 9:16 ≤3min gets
         a #Shorts tag. Saves the YouTube id/URL on the Video doc (idempotent).
+        `force=True` uploads the file again as a NEW YouTube video — YouTube
+        cannot replace a video's file — and the earlier upload STAYS UP as it
+        was: the result names it under `previous`. `retire_previous=True` sets
+        that earlier upload to private in the same call (`retired`, or
+        `retire_error` with the new upload kept); `youtube_set_privacy` does it
+        afterwards by raw YouTube id.
         `playlist` (id or exact title) files the video into that playlist after
         upload, creating it if the title is new — for series organization.
         `thumbnail` (local PNG/JPEG ≤2MB, e.g. 1280x720 or 1080x1920) sets a
@@ -4737,7 +4750,19 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
             category_id=category_id, privacy=privacy, made_for_kids=made_for_kids,
             publish_at=publish_at, language=language, local_path=local_path,
             force=force, playlist=playlist, thumbnail=thumbnail,
+            retire_previous=retire_previous,
         )
+
+    @mcp.tool()
+    def youtube_set_privacy(video_id: str, privacy: str) -> dict[str, Any]:
+        """Set ONE upload's visibility — 'public', 'unlisted' or 'private' — and
+        nothing else about it. `video_id` = a Video-tab slug (its current
+        upload) or a raw YouTube id, which is how an earlier upload left behind
+        by `youtube_upload(force=True)` is reached (`youtube_status` lists those
+        under `youtube_previous_ids`). 'public' ONLY after the user explicitly
+        confirms. The result says what it was before (`was`); a schedule the
+        video carried is not kept and is reported as `publish_at_was`."""
+        return _youtube.youtube_set_privacy(state, video_id, privacy)
 
     @mcp.tool()
     def youtube_set_thumbnail(video_id: str, thumbnail_path: str) -> dict[str, Any]:
@@ -4774,8 +4799,9 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
 
     @mcp.tool()
     def youtube_status(video_id: str) -> dict[str, Any]:
-        """Return a Video item's stored YouTube publish state (id/URL/privacy)
-        and whether this machine is connected."""
+        """Return a Video item's stored YouTube publish state (id/URL/privacy),
+        the ids of earlier uploads a re-upload left behind
+        (`youtube_previous_ids`), and whether this machine is connected."""
         return _youtube.youtube_status(state, video_id)
 
     @mcp.tool()

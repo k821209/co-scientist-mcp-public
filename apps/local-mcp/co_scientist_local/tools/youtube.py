@@ -325,14 +325,79 @@ def _resumable_upload(access_token: str, path: pathlib.Path, meta: dict) -> str:
     return vid
 
 
-def _update_metadata(access_token: str, yt_id: str, meta: dict) -> None:
-    payload = json.dumps({"id": yt_id, **meta}).encode()
-    req = urllib.request.Request(
-        f"{_VIDEOS_URL}?part=snippet,status", data=payload, method="PUT",
-        headers={"Authorization": f"Bearer {access_token}",
-                 "Content-Type": "application/json; charset=UTF-8"},
-    )
-    urllib.request.urlopen(req, timeout=60).read()
+# What videos.update resets when the status part arrives without it: per the
+# API reference, `embeddable` and `publicStatsViewable` go to false and
+# `license` to "youtube"; the other two are documented as kept, and are sent
+# back anyway so the request says what the video is. Everything else in a
+# status that was read (uploadStatus, madeForKids, …) is YouTube's to write.
+_CARRIED_STATUS = ("embeddable", "publicStatsViewable", "license",
+                   "selfDeclaredMadeForKids", "containsSyntheticMedia")
+
+
+def _read_status(access_token: str, yt_id: str) -> dict:
+    """The video's status as YouTube holds it now."""
+    out = _api_json(access_token,
+                    f"{_VIDEOS_URL}?part=status&id={urllib.parse.quote(yt_id, safe='')}")
+    items = out.get("items") or []
+    if not items:
+        raise ValueError(
+            f"YouTube returned no video {yt_id!r} for the connected account — "
+            "deleted, or it belongs to another channel")
+    return items[0].get("status") or {}
+
+
+def _carried(status: dict) -> dict:
+    return {k: status[k] for k in _CARRIED_STATUS if k in status}
+
+
+def _update_metadata(access_token: str, yt_id: str, meta: dict) -> str | None:
+    """Replace the video's snippet and status. Returns None, or why the status
+    the video already had could not be read and so was not sent back with it."""
+    not_carried = None
+    try:
+        had = _carried(_read_status(access_token, yt_id))
+    except Exception as e:  # noqa: BLE001 — the update still goes out, and says so
+        had = {}
+        not_carried = (
+            f"could not read the video's current status ({type(e).__name__}: {e}); the "
+            "update was sent without it, and YouTube resets embeddable and "
+            "publicStatsViewable to false and the licence to 'youtube' when they are omitted")
+    _api_json(access_token, f"{_VIDEOS_URL}?part=snippet,status", method="PUT",
+              body={"id": yt_id, **meta, "status": {**had, **meta["status"]}})
+    return not_carried
+
+
+def _set_privacy(access_token: str, yt_id: str, privacy: str) -> dict:
+    """Change one upload's visibility and nothing else about it."""
+    was = _read_status(access_token, yt_id)
+    _api_json(access_token, f"{_VIDEOS_URL}?part=status", method="PUT",
+              body={"id": yt_id, "status": {**_carried(was), "privacyStatus": privacy}})
+    out = {"youtube_video_id": yt_id, "privacy": privacy, "was": was.get("privacyStatus")}
+    if was.get("publishAt"):
+        # Not sent back: a schedule and an explicit visibility contradict each other.
+        out["publish_at_was"] = was["publishAt"]
+    return out
+
+
+def youtube_set_privacy(state: State, video_id: str, privacy: str) -> dict:
+    """Set the visibility of ONE upload: `public`, `unlisted` or `private`.
+
+    `video_id` is a Video-tab slug (its current upload) or a raw YouTube id —
+    the raw id is how an upload that a `force=True` re-upload left behind is
+    reached, since the slug then points at the new one. The video's other
+    settings are read first and sent back unchanged. A schedule it carried is
+    not: the result then has `publish_at_was`."""
+    if privacy not in _VALID_PRIVACY:
+        raise ValueError(f"privacy must be one of {sorted(_VALID_PRIVACY)}")
+    yt_id = _resolve_youtube_video_id(state, video_id)
+    out = _set_privacy(_access_token(), yt_id, privacy)
+    # Keep the record true for the item whose CURRENT upload this is.
+    for key, v in state.backend.list_collection(_videos._videos_path(state)):
+        if v.get("youtube_video_id") == yt_id:
+            state.backend.update_doc(_videos._video_path(state, key), {
+                "youtube_privacy": privacy, "updated_at": now_iso()})
+            out["video_id"] = key
+    return out
 
 
 def youtube_upload(
@@ -342,12 +407,19 @@ def youtube_upload(
     publish_at: str | None = None, language: str | None = "ko",
     local_path: str | None = None, force: bool = False,
     playlist: str | None = None, thumbnail: str | None = None,
+    retire_previous: bool = False,
 ) -> dict:
     """Upload a Video-tab item to YouTube (or update its metadata if already
     uploaded). Defaults to **unlisted** — pass privacy='public' explicitly, and
     only after the user confirms. 9:16 videos ≤3 min get a #Shorts tag. The
     YouTube id/URL are saved on the Video doc (idempotent; re-run updates
     metadata unless force=True re-uploads).
+
+    A `force=True` re-upload makes a NEW YouTube video; the earlier one stays
+    up exactly as it was. The result names it under `previous`, and its id is
+    kept on the Video doc (`youtube_previous_ids`). `retire_previous=True`
+    sets that earlier upload to private in the same call (`retired`); if that
+    fails the new upload stands and the reason is in `retire_error`.
 
     `playlist` (id or exact title) files the video into that playlist after
     upload — creating the playlist if the title doesn't exist yet — for
@@ -382,8 +454,9 @@ def youtube_upload(
                 "Run youtube_check() to inspect the connection."
             )
 
+    not_carried = None
     if existing and not force:
-        _update_metadata(at, existing, meta)
+        not_carried = _update_metadata(at, existing, meta)
         yt_id, action = existing, "updated"
     else:
         src, is_temp = _resolve_source(state, video, local_path)
@@ -395,6 +468,7 @@ def youtube_upload(
         action = "uploaded"
 
     url = f"https://youtu.be/{yt_id}"
+    replaced = existing if existing and existing != yt_id else None
     # Persist directly (update_video's allowlist excludes youtube_* on purpose).
     state.backend.update_doc(_videos._video_path(state, video_id), {
         "youtube_video_id": yt_id,
@@ -402,10 +476,33 @@ def youtube_upload(
         "youtube_privacy": meta["status"]["privacyStatus"],
         "youtube_uploaded_at": now_iso(),
         "updated_at": now_iso(),
+        **({"youtube_previous_ids": [*(video.get("youtube_previous_ids") or []), replaced]}
+           if replaced else {}),
     })
     result = {"action": action, "video_id": video_id, "youtube_video_id": yt_id,
               "youtube_url": url, "privacy": meta["status"]["privacyStatus"],
               "shorts": is_short}
+    if not_carried:
+        result["status_not_carried"] = not_carried
+    if replaced:
+        # After the new id is on record, so a failure here cannot lose it.
+        recorded = video.get("youtube_privacy")
+        left = {
+            "youtube_video_id": replaced, "last_recorded_privacy": recorded,
+            "warning": (
+                f"the earlier upload {replaced} is still on YouTube as it was (last recorded "
+                f"here: {recorded or 'not recorded'}) — this call made a second video, it "
+                f"did not replace the first. youtube_set_privacy({replaced!r}, 'private') "
+                "takes it out of view; retire_previous=True does that in the upload call."),
+        }
+        if retire_previous:
+            try:
+                result["retired"] = _set_privacy(at, replaced, "private")
+            except Exception as e:  # noqa: BLE001 — reported, not raised
+                result["retire_error"] = f"{type(e).__name__}: {e}"
+                result["previous"] = left
+        else:
+            result["previous"] = left
     if thumbnail:
         # Never fail a completed upload over a thumbnail: an unverified channel
         # is refused with 403, and the video itself is already published.
@@ -565,6 +662,7 @@ def youtube_status(state: State, video_id: str) -> dict:
         "youtube_video_id": v.get("youtube_video_id"),
         "youtube_url": v.get("youtube_url"),
         "youtube_privacy": v.get("youtube_privacy"),
+        "youtube_previous_ids": v.get("youtube_previous_ids") or [],
         "connected": bool(_load_token()),
     }
 
