@@ -1675,6 +1675,11 @@ def build_mcp(state: State) -> FastMCP:
         and the page streams it: `const url = await scivo.mediaUrl(path)` with
         the `path` this returns, set as a `<video>` element's `src`.
 
+        A picture at its full size goes the same way (.png, .jpg, .jpeg,
+        .webp, .gif; up to 40 MB) when the copy in the document is too small
+        to zoom into: the returned `path` through `scivo.mediaUrl`, as an
+        `<img>` element's `src`. Not .svg.
+
         The same bytes sent again are not uploaded again (`uploaded: false`).
         `clear_page_data(pub_id, "media")` removes the records and the files."""
         return _publications.put_page_media(state, pub_id, local_path=local_path)

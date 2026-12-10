@@ -491,11 +491,21 @@ def wait_for_responses(state: State, pub_id: str, *, cursor: str = "",
 
 
 # What a page may play, by extension: the kinds a browser's own player takes.
-MEDIA_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4",
-               ".webm": "video/webm", ".mov": "video/quicktime"}
+MEDIA_VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4",
+                     ".webm": "video/webm", ".mov": "video/quicktime"}
+# And what it may show at full size. A picture in a page's document is a copy
+# shrunk to fit the document; the file itself is stored here for the moment
+# someone opens it large and zooms in (user, 2026-12-10). Not SVG: at an
+# address of its own an SVG is a page that runs what is in it, and it is not
+# shrunk for a document in the first place.
+MEDIA_IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                     ".webp": "image/webp", ".gif": "image/gif"}
+MEDIA_TYPES = {**MEDIA_VIDEO_TYPES, **MEDIA_IMAGE_TYPES}
 # One file. A clip for a conversation is tens of megabytes; this is where a
 # mistake (a raw capture, a whole episode) is stopped before it is uploaded.
 MEDIA_MAX_BYTES = 300 * 1024 * 1024
+# A camera's photograph is 3-12 MB and a rendered figure seldom over 20.
+MEDIA_IMAGE_MAX_BYTES = 40 * 1024 * 1024
 MEDIA_COLLECTION = "media"
 
 
@@ -504,13 +514,14 @@ def _media_prefix(state: State, pub_id: str) -> str:
 
 
 def put_page_media(state: State, pub_id: str, *, local_path: str) -> dict:
-    """Store a video under a publication so its page can play it.
+    """Store a video — or a picture at its full size — under a publication so
+    its page can play or show it.
 
-    A picture reaches a page inside one of its documents; a video is too big
-    for that by two orders of magnitude. It goes to Storage under the
-    publication — the prefix the page's own token may read and nothing else
-    may — and the page asks its host for a URL to stream it from
-    (`scivo.mediaUrl(path)`).
+    A picture reaches a page inside one of its documents, shrunk to fit; a
+    video is too big for that by two orders of magnitude, and so is the
+    picture as it was taken. They go to Storage under the publication — the
+    prefix the page's own token may read and nothing else may — and the page
+    asks its host for a URL to read one from (`scivo.mediaUrl(path)`).
 
     Named by its content: the same bytes sent again are not uploaded again,
     whatever the file is called. Returns `path` relative to the publication —
@@ -525,11 +536,15 @@ def put_page_media(state: State, pub_id: str, *, local_path: str) -> dict:
     content_type = MEDIA_TYPES.get(suffix)
     if content_type is None:
         raise ValueError(
-            f"{source.name}: a page plays {', '.join(sorted(MEDIA_TYPES))} — "
-            f"not {suffix or 'a file with no extension'}")
+            f"{source.name}: a page plays {', '.join(sorted(MEDIA_VIDEO_TYPES))} and shows "
+            f"{', '.join(sorted(MEDIA_IMAGE_TYPES))} — not {suffix or 'a file with no extension'}")
     size = source.stat().st_size
     if size == 0:
         raise ValueError(f"{source.name} is empty")
+    if suffix in MEDIA_IMAGE_TYPES and size > MEDIA_IMAGE_MAX_BYTES:
+        raise ValueError(
+            f"{source.name} is {_size(size)}; the limit for one picture on a page is "
+            f"{_size(MEDIA_IMAGE_MAX_BYTES)}")
     if size > MEDIA_MAX_BYTES:
         raise ValueError(
             f"{source.name} is {_size(size)}; the limit for one file on a page is "

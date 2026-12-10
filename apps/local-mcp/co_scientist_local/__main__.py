@@ -153,7 +153,18 @@ def _build_dev_state() -> State:
 
 
 def _build_api_key_state() -> State:
-    """Preferred multi-user path: API key → custom token → ID token → Firestore."""
+    """Preferred multi-user path: the key this process was started with."""
+    return build_api_key_state(os.environ["CO_SCIENTIST_API_KEY"])
+
+
+def build_api_key_state(api_key: str) -> State:
+    """API key → custom token → ID token → Firestore, as that key's owner.
+
+    Takes the key as an argument because a hosted server (`remote_http`) builds
+    one State per caller; the stdio server passes the one it was started with.
+    The backend this returns holds the USER's token and nothing else, so what
+    it can read and write is decided by the security rules — on a hosted
+    server too, which is why that server needs no credentials of its own."""
     from .auth import (
         FirebaseAuthClient,
         HttpCustomTokenSignIn,
@@ -170,7 +181,6 @@ def _build_api_key_state() -> State:
         DEFAULT_GENERATE_IMAGE_URL_TEMPLATE,
     )
 
-    api_key = os.environ["CO_SCIENTIST_API_KEY"]
     # Only the API key is user-specific. The Firebase project/bucket/web-key are
     # constants of the hosted service; defaults are baked into constants.py and
     # can be overridden via env (for self-hosted forks).

@@ -48,7 +48,14 @@ def _log(msg: str) -> None:
 
 
 class ExchangeKeyError(Exception):
-    """Raised when /exchange_key returns non-2xx."""
+    """Raised when /exchange_key returns non-2xx. `status` is the HTTP status it
+    returned, or None when the reply was a 200 that lacked a field — a caller
+    that must tell a refused key (401/403) from an exchange that is failing
+    reads it; the message alone does not say which."""
+
+    def __init__(self, message: str = "", status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _http_post_json(url: str, body: dict, headers: dict | None = None) -> tuple[int, dict]:
@@ -83,7 +90,7 @@ def exchange_api_key(
     status, body = post(exchange_url, {}, {"Authorization": f"Bearer {api_key}"})
     if status != 200:
         msg = body.get("error") or f"http {status}"
-        raise ExchangeKeyError(msg)
+        raise ExchangeKeyError(msg, status=status)
     for field in ("customToken", "projectId", "ownerUid"):
         if field not in body:
             raise ExchangeKeyError(f"response missing {field!r}: {body!r}")

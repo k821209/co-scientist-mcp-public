@@ -561,6 +561,13 @@ def resync_paper_affiliations(state: State, slug: str) -> dict:
     return doc
 
 
+# Everything `delete_paper` removes with the paper. The hosted connector reads
+# the same list to decide whether a paper holds anything it did not add
+# (`remote.MUST_BE_OWN`), so a collection added here is covered there.
+PAPER_SUBCOLLECTIONS = ("sections", "reviews", "activity_log", "figures", "tables",
+                        "references", "analyses", "exports", "assets")
+
+
 def delete_paper(state: State, slug: str) -> bool:
     """Delete a paper, all its sections, reviews, and manuscript blob.
 
@@ -570,8 +577,7 @@ def delete_paper(state: State, slug: str) -> bool:
     if state.backend.get_doc(path) is None:
         return False
     # Subcollections first — include activity_log so delete is fully clean
-    for col in ("sections", "reviews", "activity_log", "figures", "tables",
-                "references", "analyses", "exports", "assets"):
+    for col in PAPER_SUBCOLLECTIONS:
         for doc_id, _ in state.backend.list_collection(
             state.project_path("papers", slug, col)
         ):

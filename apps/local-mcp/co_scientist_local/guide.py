@@ -413,7 +413,7 @@ await window.scivo.list("responses")   // THIS reviewer's answers only
 const stop = window.scivo.subscribe("content", rows => render(rows))   // live; returns unsubscribe
 window.scivo.subscribeDoc("content", "head", doc => …)                 // one document, live
 window.scivo.reviewer   // the label of the passcode used
-await window.scivo.mediaUrl(path)   // a URL to stream a video stored with put_page_media
+await window.scivo.mediaUrl(path)   // a URL for a video or a full-size picture stored with put_page_media
 ```
 
 `subscribe` is the live form of `list` (same reviewer scoping); a page that
@@ -468,6 +468,9 @@ orders of magnitude, so it goes to Storage under the publication and the page
 streams it: `video.src = await window.scivo.mediaUrl(path)`, with the `path`
 the tool returned. The URL carries a token — put it in the player, do not
 print it. `clear_page_data(pub_id, "media")` removes the records and the files.
+A picture too large for a document at the size someone will zoom to goes the
+same way (.png, .jpg, .jpeg, .webp, .gif; 40 MB a file): show the small copy
+from the document, and set the `<img>` to `mediaUrl(path)` when it is opened.
 
 **Issue one passcode per person** (`add_passcode(pub_id, label="Reviewer A")`).
 The label rides in their token and the rules require every response to carry it,

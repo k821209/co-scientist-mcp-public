@@ -17,7 +17,13 @@ def find_tab_roles_file() -> pathlib.Path | None:
     bundled = _PKG_DIR / "tab_roles.json"          # wheel / pip-only install
     if bundled.is_file():
         return bundled
-    repo = _PKG_DIR.parents[2] / "packages" / "tab_roles.json"   # editable / clone
+    # A package copied in near the filesystem root — /workspace/co_scientist_local
+    # in the hosted function — has no third parent to look under, and indexing
+    # past the end raises. That took the whole guide down there (2026-12-09).
+    above = _PKG_DIR.parents
+    if len(above) < 3:
+        return None
+    repo = above[2] / "packages" / "tab_roles.json"   # editable / clone
     return repo if repo.is_file() else None
 
 
