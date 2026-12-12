@@ -10,7 +10,7 @@ only) and refers the agent here on every session start.
 """
 from __future__ import annotations
 
-GUIDE_VERSION = "2026-12-08"
+GUIDE_VERSION = "2026-12-12"
 
 
 def installed_skills_block(inv: dict | None) -> str:
@@ -1288,6 +1288,19 @@ Memory is a **curated digest, not an append-only log.** Before adding,
 check whether the fact has a structured home (above) or already exists in
 memory. Keep entries concrete and short, and `update_project_memory` to
 prune stale/duplicate lines — don't just keep appending.
+
+**Current and archive.** The memory holds what is CURRENT. Every session is
+handed it at its start, and a briefing carries only its first 6,000
+characters — notes are appended at the end, so on a longer memory the newest
+notes are the ones no session gets. What is true but no longer current is
+moved, never deleted: `archive_project_memory(passage, title, summary)` takes
+one verbatim passage out of the memory into a dated entry of its own. The
+index of entries, one line each, comes back with `get_project_memory` (and
+`list_memory_archive`); `read_memory_archive(entry_id)` opens one. When
+`get_project_memory` returns a `note`, the memory has outgrown the briefing:
+show the user which passages you would move and the summary line you would
+give each, and move them on their yes. Read the index before concluding the
+project never tried something — an archived dead end is still a dead end.
 
 This is separate from Claude Code's own local auto-memory (a harness
 feature, machine-local). Project knowledge goes HERE — cloud-backed, so

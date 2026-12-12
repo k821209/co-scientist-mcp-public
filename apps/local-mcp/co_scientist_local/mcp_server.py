@@ -268,7 +268,14 @@ def build_mcp(state: State) -> FastMCP:
         project knowledge (user preferences, decisions, approaches tried,
         gotchas). Cloud-stored, shared, and shown in the dashboard's
         Memory tab. Read it at session start; it is standing context.
-        Returns {content, updated_at, updated_by}.
+        Returns {content, updated_at, updated_by, chars, briefing_chars,
+        archive}. `archive` is the index of what was moved OUT of the memory
+        because it was no longer current — one line an entry (id, date, title,
+        summary), newest first; `read_memory_archive(id)` gives an entry's
+        text. Read the index before concluding the project never looked at
+        something. A `note` appears when the memory is longer than a
+        session-start briefing carries: the briefing cuts the END, which is
+        where the newest notes are.
         """
         return _memory.get_project_memory(state)
 
@@ -299,6 +306,55 @@ def build_mcp(state: State) -> FastMCP:
         send that. Sending the same text again is refused again.
         """
         return _memory.update_project_memory(state, content)
+
+    @mcp.tool()
+    def archive_project_memory(passage: str, title: str, summary: str,
+                               leave: str = "") -> dict[str, Any]:
+        """Move one passage out of the project memory into the archive: an
+        entry of its own, named by the day, with a `title` and a one-line
+        `summary` that are what every later session sees of it. Use it for
+        what is true but no longer CURRENT — the long account of a finished
+        investigation, a reading note whose conclusions were already acted
+        on — so the memory stays short enough to be handed to a session whole.
+        Nothing is deleted, and there is no tool that deletes an entry.
+
+        `passage` is verbatim text of the stored memory, there exactly once
+        (get_project_memory returns it as it stands). `summary` is one line,
+        at most 200 characters: say what the entry holds and what was
+        concluded, so a session can tell from the line whether to open it.
+        `title` is one line, at most 80. `leave` is an optional line put where
+        the passage was — for a rule or a conclusion that still applies.
+
+        What to move is the user's call: show them the passages and the
+        summary you would give each BEFORE the first move. Not for something
+        that is wrong (correct it) or that has a structured home (a decision,
+        a server, a run record).
+
+        Refused with "NOT MOVED", nothing written, when the passage is not in
+        the memory or is there more than once — also when another session
+        rewrote it meanwhile. A move is not a read: call get_project_memory
+        before a whole replacement afterwards.
+        Returns {entry: {id, archived_at, title, summary, chars},
+        memory: {chars, was}}.
+        """
+        return _memory.archive_project_memory(state, passage, title, summary, leave)
+
+    @mcp.tool()
+    def list_memory_archive() -> dict[str, Any]:
+        """The memory archive's index, newest first: {count, entries: [{id,
+        archived_at, title, summary, chars}]} — what was moved out of the
+        project memory, one line an entry and no entry's text. The same index
+        comes with get_project_memory."""
+        return _memory.list_memory_archive(state)
+
+    @mcp.tool()
+    def read_memory_archive(entry_id: str) -> dict[str, Any]:
+        """One entry of the memory archive, whole: its index line, who moved
+        it, and `content` — the passage as it stood in the memory. An entry
+        says what was true when it was archived; check anything it names
+        before relying on it. To make it current again, add what still holds
+        with append_project_memory; the entry stays as the record."""
+        return _memory.read_memory_archive(state, entry_id)
 
     @mcp.tool()
     def get_project_skills() -> dict[str, Any]:
@@ -1161,6 +1217,8 @@ def build_mcp(state: State) -> FastMCP:
 
     @mcp.tool()
     def delete_material(material_id: str) -> dict[str, Any]:
+        """Remove a file from the project's Materials: its record and the
+        stored file. `deleted` is false when there was no such material."""
         return {"deleted": _materials.delete_material(state, material_id)}
 
     # ─── other projects (READ-ONLY reference across your own account) ───────

@@ -57,11 +57,12 @@
       "key": "memory",
       "label": "Memory",
       "role": "Soft knowledge that is not in the data: preferences, why a decision was made, dead ends. Standing context for every session.",
-      "holds": "one markdown document of durable notes, plus the project's playbook",
+      "holds": "one markdown document of the notes that are current, an archive of the ones that no longer are, and the project's playbook",
       "not": "machines and environments (the Servers registry); files (Materials); facts recoverable from the paper",
       "tools": [
         "get_project_memory",
         "append_project_memory",
+        "archive_project_memory",
         "get_project_skills"
       ]
     },
