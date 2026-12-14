@@ -62,6 +62,8 @@ usage, phone-verified) and approve the device-flow code from a normal browser.
      video_id, title=…, description=<blurb + chapter block>,
      privacy="unlisted", language="ko",
      local_path="<the rendered .mp4>",   # optional; else pulled from Storage
+     contains_synthetic_media=True,      # or False — see the tool; do not leave
+                                         # it out for a video you know the making of
    )
    ```
    A 9:16 video ≤3 min is auto-tagged `#Shorts`. Upload runs **on this machine

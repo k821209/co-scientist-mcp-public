@@ -38,7 +38,7 @@ from .runs import (
     mark_run_finished,
     record_analysis_run,
 )
-from .servers import get_server
+from .servers import get_server, registered_env as _registered_env
 
 
 # Marker echoed before a remote `ps`: its presence proves the remote shell ran, so
@@ -389,6 +389,51 @@ def _iso_from_epoch(value: str) -> str:
             .isoformat().replace("+00:00", "Z"))
 
 
+_ACTIVATE_FAILED = "SCIVO_ENV_NOT_ACTIVATED"
+_ACTIVATE_RC = 97
+_CD_RC = 96
+
+
+class _NoActivation(ValueError):
+    """The named env cannot be activated as it is registered."""
+
+
+def _activation(state: State, server: dict, env_name: str) -> str:
+    """The shell line that puts a job inside `env_name` on `server`.
+
+    Read from how the env is REGISTERED. It was `conda activate <name>` for
+    every env: a venv, which conda has never heard of, was named on the run
+    row and never entered (feedback 06cccd6f261d).
+
+    A name with no record is taken as a conda env, as before — most are, and
+    not every one is registered — and so is a name that is a path (conda
+    activates a prefix). Whether the line WORKS is the launch's to check.
+    """
+    alias = server.get("alias") or ""
+    env = _registered_env(state, alias, env_name) or {}
+    kind = env.get("env_type") or "conda"
+    where = env.get("env_path")
+    if kind == "venv":
+        if not where:
+            raise _NoActivation(
+                f"env {env_name!r} on {alias!r} is registered as a venv with no "
+                f"env_path, so there is nothing to activate it by. Say where it "
+                f"lives — update_server_env({alias!r}, {env_name!r}, "
+                f"env_path=\"/abs/path/to/venv\") — or pass env_name=\"\" and "
+                f"call the venv's python by its path in the command.")
+        return f". {shlex.quote(where + '/bin/activate')}"
+    if kind == "module":
+        # `module` is a shell function a non-interactive shell may not have.
+        return ("{ command -v module >/dev/null 2>&1 || "
+                ". /etc/profile.d/modules.sh; } && "
+                f"module load {shlex.quote(env_name)}")
+    target = shlex.quote(where or env_name)
+    if server.get("conda_root"):
+        return (f"source {shlex.quote(server['conda_root'])}/etc/profile.d/conda.sh"
+                f" && conda activate {target}")
+    return f"conda activate {target}"
+
+
 def submit_remote_job(
     state: State,
     paper_slug: str,
@@ -446,6 +491,14 @@ def submit_remote_job(
         }
     if env_name is None and root_info.get("env_name"):
         env_name = root_info["env_name"]   # default env from the project binding
+    # Before the server is touched: an env that cannot be activated as it is
+    # registered stops the call here.
+    activation = ""
+    if env_name:
+        try:
+            activation = _activation(state, server, env_name)
+        except _NoActivation as exc:
+            return {"error": str(exc), "started": False}
     ssh = state.require_ssh()
 
     # 1. Politeness
@@ -489,16 +542,16 @@ def submit_remote_job(
     log_filename = f"run_{ts}.log"
     log_path_remote = f"{remote_dir}/{log_filename}"
     log_path_relative = f"analysis/{analysis_name}/{log_filename}"
-    if env_name:
-        if server.get("conda_root"):
-            activate = (
-                f"source {shlex.quote(server['conda_root'])}/etc/profile.d/conda.sh && "
-                f"conda activate {shlex.quote(env_name)} && "
-            )
-        else:
-            activate = f"conda activate {shlex.quote(env_name)} && "
-    else:
-        activate = ""
+    # A step that fails ENDS the launch. This read `cd dir && conda activate x
+    # && if …; fi; <the launch>`: `&&` reached only as far as the first `;`,
+    # so a failed activation skipped the duplicate check and the job was
+    # started anyway — in the login shell's own python, exit 0, with the env's
+    # name on the run row (feedback 06cccd6f261d). The same went for the `cd`.
+    enter = (f"cd {shlex.quote(remote_dir)} || "
+             f"{{ echo {_ACTIVATE_FAILED}:cd; exit {_CD_RC}; }}; ")
+    if activation:
+        enter += (f"{{ {activation}; }} || "
+                  f"{{ echo {_ACTIVATE_FAILED}:env; exit {_ACTIVATE_RC}; }}; ")
     marker = hashlib.sha256(f"{analysis_name}|{command}".encode("utf-8")).hexdigest()[:12]
     pidfile = f".pidfile_{marker}"
 
@@ -565,8 +618,8 @@ def submit_remote_job(
         + finish
     )
     launch = (
-        f"cd {shlex.quote(remote_dir)} && {activate}"
-        f"if [ -f {pidfile} ]; then "
+        enter
+        + f"if [ -f {pidfile} ]; then "
         f"  EXIST=$(cat {pidfile}); "
         f"  if kill -0 \"$EXIST\" 2>/dev/null; then "
         f"    echo \"EXISTING:$EXIST\"; exit 0; "
@@ -595,6 +648,35 @@ def submit_remote_job(
         f"echo \"GROUP:$GROUP\"; echo \"PID:$PID\""
     )
     rc, out, err = ssh.run(server, launch, timeout=30)
+    if _ACTIVATE_FAILED in (out or "") or rc in (_ACTIVATE_RC, _CD_RC):
+        # Nothing was started, so nothing is left behind for this run_key.
+        if self_reporting:
+            try:
+                ssh.run(server, f"rm -f {shlex.quote(remote_dir)}/{reporter}",
+                        timeout=10)
+            except Exception:
+                pass
+        said = (err or "").strip()
+        if f"{_ACTIVATE_FAILED}:cd" in (out or "") or rc == _CD_RC:
+            return {"error": f"could not enter {remote_dir} on {server_alias} — "
+                             f"the job was NOT started"
+                             + (f": {said}" if said else "."),
+                    "started": False}
+        return {
+            "error": (
+                f"env {env_name!r} could not be activated on {server_alias} — the "
+                f"job was NOT started" + (f": {said}" if said else ".")),
+            "started": False,
+            "activation": activation,
+            "ways_forward": (
+                f"The line above is what was run. If the env is a venv or lives "
+                f"at a path, register that — add_server_env / update_server_env("
+                f"{server_alias!r}, …, env_type=, env_path=). If `conda` itself "
+                f"was not found, set the server's conda_root (update_server). To "
+                f"run with no activation and enter the env inside the command "
+                f"(`micromamba run -n <env> …`, a venv's python by its path), "
+                f"pass env_name=\"\"."),
+        }
     if rc != 0:
         return {
             "error": f"launch failed (rc={rc}): {(err or '').strip()}",
@@ -732,6 +814,9 @@ def submit_remote_job(
         # session alive. False means the old behaviour: it stays open until a
         # session polls, or until the hourly reaper calls it stale.
         "self_reporting": self_reporting,
+        # The line that put the job inside its env, or None when none was
+        # asked for. The launch stops when it fails, so this one worked.
+        "activation": activation or None,
     }
 
 
@@ -1433,14 +1518,72 @@ def scan_untracked_jobs(
 
 
 # Files that look like an analysis PRODUCED them, as opposed to inputs or
-# scratch. Deliberately a small list: a scan that returns every file in a work
-# directory is one nobody reads.
+# scratch. Deliberately a list: a scan that returns every file in a work
+# directory is one nobody reads. A list also stops covering whatever comes next
+# — a video project writes nothing but .mp4 and was told "0 output files" — so
+# the scan counts, by suffix, the recent files it does NOT list and returns that
+# beside the list (`not_listed`). Matched without regard to case.
 _OUTPUT_SUFFIXES = (
-    ".pt", ".pth", ".ckpt", ".h5", ".hdf5", ".pkl", ".joblib", ".model",
+    ".pt", ".pth", ".ckpt", ".safetensors", ".onnx", ".gguf",
+    ".h5", ".hdf5", ".pkl", ".joblib", ".model",
     ".csv", ".tsv", ".parquet", ".xlsx", ".json", ".npy", ".npz",
-    ".png", ".pdf", ".svg", ".log", ".txt", ".bed", ".vcf", ".gff",
+    ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".gif",
+    ".pdf", ".svg",
+    ".mp4", ".mov", ".webm", ".mkv", ".wav", ".mp3", ".m4a", ".flac",
+    ".log", ".txt", ".bed", ".vcf", ".gff",
 )
+# Folders of installed or versioned material, never of results. Left out of
+# both the list and the count, and named in the reply (`not_scanned`).
+_SCAN_PRUNED = (".git", "node_modules", "__pycache__", "site-packages")
 _SCAN_SENTINEL = "__CS_SCAN_OK__"
+_SCAN_FIND_RC = "__CS_FIND_RC__"
+_SCAN_OTHER_RC = "__CS_OTHER_RC__"
+_SCAN_OTHER = "__CS_OTHER__"
+_SCAN_OTHER_KINDS = 12
+
+
+def _scan_command(root: str, minutes: int, limit: int) -> str:
+    """The remote command of `scan_recent_outputs`, for a POSIX `sh`.
+
+    Two passes over the tree: the newest output-looking files, then a count by
+    suffix of the other recent files. Each `find` reports its own exit status
+    on a line of its own — written to descriptor 3, past the pipe it feeds,
+    because the status of a pipeline is its LAST command's and `head` always
+    succeeds. `find`'s messages are left on stderr. Nothing is discarded: the
+    first version sent stderr to /dev/null and ended in `|| true`, and a `find`
+    that died on its first argument was reported as "0 files" on every call
+    (feedback d6f07954e23e).
+
+    The window is whole minutes for `-mmin`. `-newermt '-24.0 hours'` — what a
+    float `since_hours` used to produce — is not a date GNU find can read.
+    """
+    names = " -o ".join(f"-iname {shlex.quote('*' + s)}" for s in _OUTPUT_SUFFIXES)
+    pruned = " -o ".join(f"-name {shlex.quote(d)}" for d in _SCAN_PRUNED)
+    walk = (f"find {shlex.quote(root)} -xdev \\( {pruned} \\) -prune -o "
+            f"-type f -mmin -{int(minutes)}")
+    script = (
+        f"echo {_SCAN_SENTINEL}\n"
+        f"{{ {{ {walk} \\( {names} \\) -printf '%T@\\t%s\\t%p\\n'; "
+        f"echo \"{_SCAN_FIND_RC} $?\" >&3; }} "
+        f"| sort -rn | head -n {int(limit)}; }} 3>&1\n"
+        f"{{ {{ {walk} ! \\( {names} \\) -printf '%f\\n'; "
+        f"echo \"{_SCAN_OTHER_RC} $?\" >&3; }} "
+        f"| sed -n 's/.*\\(\\.[^./]*\\)$/\\1/p' | tr 'A-Z' 'a-z' | sort | uniq -c "
+        f"| sort -rn | head -n {_SCAN_OTHER_KINDS} "
+        f"| sed 's/^ */{_SCAN_OTHER} /'; }} 3>&1\n"
+    )
+    # The login shell on the other side may be fish or csh; `sh` reads this.
+    return f"sh -c {shlex.quote(script)}"
+
+
+def _scan_status(lines: list[str], marker: str) -> int | None:
+    for line in lines:
+        if line.startswith(marker + " "):
+            try:
+                return int(line.split()[1])
+            except (IndexError, ValueError):
+                return None
+    return None
 
 
 def scan_recent_outputs(
@@ -1461,8 +1604,17 @@ def scan_recent_outputs(
     behind instead of at what is running.
 
     Returns {alias, workdir, since, files: [{path, mtime, size_bytes}],
+    not_listed: [{suffix, count}], not_scanned: [folder names],
     recorded_runs: [{run_key, paper_slug, analysis_name, started_at, command}],
     note}. Files are newest-first.
+
+    `files` holds the suffixes in `_OUTPUT_SUFFIXES`; `not_listed` counts the
+    other recent files by suffix (the commonest dozen), so a kind of output the
+    list does not know shows as a count and not as nothing.
+
+    A scan that could not look says so: `error`, with no `note`, when the
+    remote shell or `find` did not run; `incomplete: true` with `find_errors`
+    when it listed files and part of the tree could not be read.
 
     It reports BOTH sides and does not compute "orphans". A recorded run does not
     declare which files it wrote, so nothing here can prove a given file came
@@ -1477,29 +1629,31 @@ def scan_recent_outputs(
         workdir = _workdirs.project_root(state, server)["root"]
     root = workdir or server.get("default_workdir") or "."
     since_hours = max(0.1, float(since_hours))
-    # `find -newermt` beats -mtime: minutes of resolution, and no rounding to
-    # whole days, which matters when the question is "what did today produce".
-    names = " -o ".join(f"-name {shlex.quote('*' + s)}" for s in _OUTPUT_SUFFIXES)
-    cmd = (
-        f"echo {_SCAN_SENTINEL}; "
-        f"find {shlex.quote(root)} -xdev -type f "
-        f"-newermt '-{since_hours} hours' \\( {names} \\) "
-        f"-printf '%T@\\t%s\\t%p\\n' 2>/dev/null "
-        f"| sort -rn | head -n {int(limit)} || true"
-    )
-    rc, out, err = ssh.run(server, cmd, timeout=60)
-    if _SCAN_SENTINEL in (out or ""):
-        out = (out or "").split(_SCAN_SENTINEL, 1)[1]
-    elif rc != 0:
-        # No sentinel means the remote shell itself never ran — an ssh failure,
-        # NOT "nothing found". Reporting an empty list here would read as "clean"
-        # and is the single worst answer this tool could give.
-        return {"alias": alias, "workdir": root,
-                "error": (err or "").strip() or f"ssh rc={rc}",
+    minutes = max(1, int(round(since_hours * 60)))
+    rc, out, err = ssh.run(server, _scan_command(root, minutes, limit), timeout=120)
+
+    def could_not_look(why: str) -> dict:
+        # An empty list here would read as "clean" — the single worst answer
+        # this tool could give. No `note`, so nothing reads as a result.
+        return {"alias": alias, "workdir": root, "error": why,
                 "files": [], "recorded_runs": []}
 
+    said = (err or "").strip()
+    if _SCAN_SENTINEL not in (out or ""):
+        # The remote shell itself never ran — an ssh failure, whatever rc says.
+        return could_not_look(said or f"ssh rc={rc}: the remote shell did not answer")
+    lines = (out or "").split(_SCAN_SENTINEL, 1)[1].splitlines()
+    find_rc = _scan_status(lines, _SCAN_FIND_RC)
+    other_rc = _scan_status(lines, _SCAN_OTHER_RC)
+
     files: list[dict] = []
-    for line in (out or "").splitlines():
+    not_listed: list[dict] = []
+    for line in lines:
+        if line.startswith(_SCAN_OTHER + " "):
+            bits = line.split()
+            if len(bits) == 3 and bits[1].isdigit():
+                not_listed.append({"suffix": bits[2], "count": int(bits[1])})
+            continue
         parts = line.strip().split("\t")
         if len(parts) != 3:
             continue
@@ -1510,6 +1664,15 @@ def scan_recent_outputs(
             continue
         files.append({"path": path, "mtime": mtime.isoformat().replace("+00:00", "Z"),
                       "size_bytes": int(size) if size.isdigit() else None})
+
+    if find_rc is None:
+        return could_not_look(
+            "the scan started on the server and did not report how `find` ended"
+            + (f": {said}" if said else f" (ssh rc={rc})"))
+    if find_rc != 0 and not files:
+        # `find` failed and listed nothing: a folder that is not there, an
+        # argument it cannot read. "Could not look", not "nothing there".
+        return could_not_look(said or f"find exited {find_rc} and listed nothing")
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=since_hours)
     recorded: list[dict] = []
@@ -1523,14 +1686,31 @@ def scan_recent_outputs(
         f"{root}, against {len(recorded)} recorded run(s) on '{alias}' in the same "
         f"window."
     )
+    if len(files) >= int(limit):
+        note += f" The list stops at the newest {int(limit)}; there may be more."
+    if not_listed:
+        n_other = sum(r["count"] for r in not_listed)
+        note += (f" {n_other} more recent file(s) with other suffixes were counted, "
+                 f"not listed — see `not_listed`; an output format this scan does "
+                 f"not know is in there.")
     if files and not recorded:
         note += (" Nothing was recorded: back-fill with create_analysis + "
                  "record_analysis_run(command=…, host=alias, workdir=…) and link "
                  "the artifacts via source_analysis, while you can still tell "
                  "which command produced which file.")
-    return {"alias": alias, "workdir": root,
-            "since": cutoff.isoformat().replace("+00:00", "Z"),
-            "files": files, "recorded_runs": recorded, "note": note}
+    res = {"alias": alias, "workdir": root,
+           "since": cutoff.isoformat().replace("+00:00", "Z"),
+           "files": files, "not_listed": not_listed,
+           "not_scanned": list(_SCAN_PRUNED),
+           "recorded_runs": recorded, "note": note}
+    if find_rc != 0 or other_rc != 0:
+        res["incomplete"] = True
+        res["find_errors"] = said.splitlines()[:8]
+        res["note"] += (" Part of the tree could not be read (`find_errors`): "
+                        "what is listed is what could be seen, not all there is.")
+        if other_rc is None:
+            res["note"] += " The count of other recent files did not finish."
+    return res
 
 
 def _runs_for_host_since(state: State, host: str, cutoff: datetime) -> list[dict]:

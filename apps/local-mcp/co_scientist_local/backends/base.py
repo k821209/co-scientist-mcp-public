@@ -128,3 +128,34 @@ class Backend(Protocol):
     def delete_blob(self, path: str) -> bool:
         """Delete the blob at `path`. Returns True if it existed."""
         ...
+
+    # --- a blob sent by somebody else ----------------------------------------
+    #
+    # For a file too large to pass through this process: the store hands out
+    # an address, whoever has the file sends it there, and the store's own
+    # account of what arrived is read back before anything is made of it.
+    # Tried against the real store 2026-12-14: the address alone is enough to
+    # write (no credential goes with it), it writes that one blob and no
+    # other, a length other than the one declared is refused with nothing
+    # left behind, and after the last byte or a close it takes nothing more.
+
+    def open_upload(self, path: str, size: int, content_type: str | None = None) -> str:
+        """Open an upload of exactly `size` bytes to the blob at `path` and
+        return the address that takes them. Whoever holds the address can
+        write that blob until it is finished or closed: it is a credential,
+        and is not to be logged. A store that has no such address raises
+        NotImplementedError."""
+        ...
+
+    def blob_info(self, path: str) -> dict | None:
+        """What the store itself says of the blob at `path` — `{"size": int,
+        "md5": hex digest, or None when the store gives none}` — without
+        fetching it. None if there is no blob."""
+        ...
+
+    def close_upload(self, address: str) -> bool:
+        """Close an address before its file was finished, so it takes nothing
+        more. False for an address that had already taken its file, or is not
+        this store's; the real store also answers True for one that was
+        closed before, so True is not "it was open until now"."""
+        ...

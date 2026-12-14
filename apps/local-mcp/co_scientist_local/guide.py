@@ -10,7 +10,7 @@ only) and refers the agent here on every session start.
 """
 from __future__ import annotations
 
-GUIDE_VERSION = "2026-12-12"
+GUIDE_VERSION = "2026-12-15"
 
 
 def installed_skills_block(inv: dict | None) -> str:
@@ -716,6 +716,11 @@ drives each project's **Runs tab**, the politeness caps, and
   cores, GPUs, an HPC alias from their `~/.ssh/config`), register it with
   `add_server(...)`; register each environment with `add_server_env(...)`.
   Update specs with `update_server(...)` when they change.
+- **An env's name is a short name; where it lives is `env_path`.** A venv has
+  no name anything can look up, so it is registered with the absolute path of
+  its folder (`add_server_env(alias, "pc2", "venv", env_path="/…/pc2")`), and
+  `submit_remote_job` activates it from there. A job whose env cannot be
+  entered is not started — the reply says so, with the server's own message.
 - **One entry per machine.** A spec that was guessed or has changed, a port
   that is not 22 (`port=`), an entry that was switched off: all of it is
   `update_server(alias, …)`, which can correct every field. `add_server`
@@ -1662,7 +1667,10 @@ _VIDEO_GUIDE = """- `/video-harness` — for VIDEO projects: raw recording → p
   device-flow OAuth → `youtube_upload` from the local mp4 → URL saved on the
   video). Long-form or #Shorts. **Default privacy unlisted; public only on
   explicit user confirmation** (outward-facing). Idempotent (re-run updates
-  metadata). Needs the user's YOUTUBE_CLIENT_ID/SECRET. Playlists (same OAuth,
+  metadata). A video with a generated presenter, a cloned voice or a realistic
+  generated scene takes `contains_synthetic_media=True` on `youtube_upload`
+  (`youtube_set_synthetic_media` for one already up) — left out, nothing is
+  declared and the upload's result says so. Needs the user's YOUTUBE_CLIENT_ID/SECRET. Playlists (same OAuth,
   no re-consent): `youtube_create_playlist`, `youtube_add_to_playlist`,
   `youtube_list_playlists`, or pass `playlist=` to `youtube_upload` to file the
   video into a series playlist on publish (created if the title is new).

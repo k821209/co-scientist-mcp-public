@@ -6,6 +6,8 @@ keys with the given prefix and exactly one more path segment.
 from __future__ import annotations
 
 import copy
+import hashlib
+import secrets
 import threading
 
 from .base import Backend, NotFound
@@ -42,6 +44,8 @@ class InMemoryBackend(Backend):
     def __init__(self) -> None:
         self._docs: dict[str, dict] = {}
         self._blobs: dict[str, bytes] = {}
+        # Upload addresses that are open: address -> (blob path, length).
+        self._uploads: dict[str, tuple[str, int]] = {}
         self._watches: list["_MemoryWatch"] = []
         # How many times each doc has been written: what `swap_doc` compares to
         # know that somebody wrote between its read and its write.
@@ -162,3 +166,31 @@ class InMemoryBackend(Backend):
 
     def delete_blob(self, path: str) -> bool:
         return self._blobs.pop(path, None) is not None
+
+    def open_upload(self, path: str, size: int, content_type: str | None = None) -> str:
+        _split(path)
+        address = f"memory://upload/{secrets.token_hex(16)}"
+        self._uploads[address] = (path, int(size))
+        return address
+
+    def receive_upload(self, address: str, data: bytes) -> None:
+        """What the store does when a client sends `data` to `address` as the
+        whole file — the client's half, which no method of a Backend is. The
+        words are the real store's."""
+        if address not in self._uploads:
+            raise ValueError("Upload has already been terminated.")
+        path, size = self._uploads[address]
+        if len(data) != size:
+            raise ValueError(f"Can not finalize upload.  Current size is {len(data)}.  "
+                             f"Expected final size is {size}.")
+        del self._uploads[address]
+        self._blobs[path] = bytes(data)
+
+    def blob_info(self, path: str) -> dict | None:
+        data = self.get_blob(path)
+        if data is None:
+            return None
+        return {"size": len(data), "md5": hashlib.md5(data).hexdigest()}
+
+    def close_upload(self, address: str) -> bool:
+        return self._uploads.pop(address, None) is not None

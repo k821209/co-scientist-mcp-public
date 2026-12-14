@@ -255,6 +255,7 @@ def _apply_shorts_tag(title: str, description: str, is_short: bool) -> tuple[str
 def _snippet_status(
     *, title: str, description: str, tags: list[str] | None, category_id: str,
     privacy: str, made_for_kids: bool, publish_at: str | None, default_lang: str | None,
+    contains_synthetic_media: bool | None = None,
 ) -> dict:
     snippet: dict = {"title": title, "description": description, "categoryId": category_id}
     if tags:
@@ -262,6 +263,10 @@ def _snippet_status(
     if default_lang:
         snippet["defaultLanguage"] = default_lang
     status: dict = {"privacyStatus": privacy, "selfDeclaredMadeForKids": made_for_kids}
+    if contains_synthetic_media is not None:
+        # Sent only when it is declared. Left out, an upload declares nothing
+        # and a metadata update keeps what the video already has.
+        status["containsSyntheticMedia"] = contains_synthetic_media
     if publish_at:
         status["publishAt"] = publish_at
         status["privacyStatus"] = "private"   # scheduled uploads must start private
@@ -379,6 +384,52 @@ def _set_privacy(access_token: str, yt_id: str, privacy: str) -> dict:
     return out
 
 
+def _declared(value, name: str = "contains_synthetic_media"):
+    """`value` as a declaration: True, False, or None for "not made"."""
+    if value is None or isinstance(value, bool):
+        return value
+    raise ValueError(
+        f"{name} must be true or false (or left out), got {value!r} — it is a "
+        "declaration to YouTube, and a string or a number is not one")
+
+
+def _set_synthetic_media(access_token: str, yt_id: str, contains: bool) -> dict:
+    """Change one upload's altered-or-synthetic declaration and nothing else."""
+    was = _read_status(access_token, yt_id)
+    status = {**_carried(was), "containsSyntheticMedia": contains}
+    if was.get("privacyStatus"):
+        status["privacyStatus"] = was["privacyStatus"]
+    if was.get("publishAt") and was.get("privacyStatus") == "private":
+        # A video waiting to publish: the schedule goes back with it. On a
+        # video that is already out the field is history, and is not sent.
+        status["publishAt"] = was["publishAt"]
+    _api_json(access_token, f"{_VIDEOS_URL}?part=status", method="PUT",
+              body={"id": yt_id, "status": status})
+    return {"youtube_video_id": yt_id, "contains_synthetic_media": contains,
+            "was": was.get("containsSyntheticMedia")}
+
+
+def youtube_set_synthetic_media(state: State, video_id: str, contains: bool) -> dict:
+    """Declare, on ONE upload, whether it holds altered or synthetic content
+    that looks real — YouTube's `containsSyntheticMedia`.
+
+    `video_id` is a Video-tab slug (its current upload) or a raw YouTube id.
+    The video's other settings, its visibility and a pending schedule are read
+    first and sent back unchanged. `was` is what YouTube held before, or None
+    when it held no declaration."""
+    if contains is None:
+        raise ValueError("contains must be true or false")
+    contains = _declared(contains, "contains")
+    yt_id = _resolve_youtube_video_id(state, video_id)
+    out = _set_synthetic_media(_access_token(), yt_id, contains)
+    for key, v in state.backend.list_collection(_videos._videos_path(state)):
+        if v.get("youtube_video_id") == yt_id:
+            state.backend.update_doc(_videos._video_path(state, key), {
+                "youtube_synthetic_media": contains, "updated_at": now_iso()})
+            out["video_id"] = key
+    return out
+
+
 def youtube_set_privacy(state: State, video_id: str, privacy: str) -> dict:
     """Set the visibility of ONE upload: `public`, `unlisted` or `private`.
 
@@ -408,6 +459,7 @@ def youtube_upload(
     local_path: str | None = None, force: bool = False,
     playlist: str | None = None, thumbnail: str | None = None,
     retire_previous: bool = False,
+    contains_synthetic_media: bool | None = None,
 ) -> dict:
     """Upload a Video-tab item to YouTube (or update its metadata if already
     uploaded). Defaults to **unlisted** — pass privacy='public' explicitly, and
@@ -428,9 +480,16 @@ def youtube_upload(
     `thumbnail` (local PNG/JPEG ≤2MB) sets a custom thumbnail on the video, so a
     publish is one call. Custom thumbnails need a VERIFIED channel; if YouTube
     refuses, the upload still succeeded and the error lands in the result's
-    `thumbnail_error` rather than raising."""
+    `thumbnail_error` rather than raising.
+
+    `contains_synthetic_media` is YouTube's declaration that the video holds
+    altered or synthetic content that looks real. True or False sends it; left
+    out, nothing is declared — a new upload then says so in
+    `synthetic_media_not_declared`, and a metadata update keeps what the video
+    already had."""
     if privacy not in _VALID_PRIVACY:
         raise ValueError(f"privacy must be one of {sorted(_VALID_PRIVACY)}")
+    contains_synthetic_media = _declared(contains_synthetic_media)
     video = _videos.get_video(state, video_id)   # raises NotFound
     title = (title or video.get("title") or video_id).strip()
     is_short = _is_short(video.get("aspect_ratio"), video.get("duration_s"))
@@ -438,7 +497,7 @@ def youtube_upload(
     meta = _snippet_status(
         title=title, description=description, tags=tags, category_id=category_id,
         privacy=privacy, made_for_kids=made_for_kids, publish_at=publish_at,
-        default_lang=language,
+        default_lang=language, contains_synthetic_media=contains_synthetic_media,
     )
     at = _access_token()
 
@@ -476,12 +535,24 @@ def youtube_upload(
         "youtube_privacy": meta["status"]["privacyStatus"],
         "youtube_uploaded_at": now_iso(),
         "updated_at": now_iso(),
+        **({"youtube_synthetic_media": contains_synthetic_media}
+           if contains_synthetic_media is not None else {}),
         **({"youtube_previous_ids": [*(video.get("youtube_previous_ids") or []), replaced]}
            if replaced else {}),
     })
     result = {"action": action, "video_id": video_id, "youtube_video_id": yt_id,
               "youtube_url": url, "privacy": meta["status"]["privacyStatus"],
               "shorts": is_short}
+    if contains_synthetic_media is not None:
+        result["synthetic_media"] = contains_synthetic_media
+    elif action == "uploaded":
+        # Said, because nothing else would: YouTube takes the upload either
+        # way, and a video that needed the declaration goes up without it.
+        result["synthetic_media_not_declared"] = (
+            "this upload did not say whether the video holds altered or synthetic "
+            "content — contains_synthetic_media was left out. If it does (a "
+            "generated presenter, a cloned voice, a realistic generated scene), "
+            f"declare it: youtube_set_synthetic_media({video_id!r}, True).")
     if not_carried:
         result["status_not_carried"] = not_carried
     if replaced:
@@ -662,6 +733,8 @@ def youtube_status(state: State, video_id: str) -> dict:
         "youtube_video_id": v.get("youtube_video_id"),
         "youtube_url": v.get("youtube_url"),
         "youtube_privacy": v.get("youtube_privacy"),
+        # What was last DECLARED from here; None = never declared from here.
+        "youtube_synthetic_media": v.get("youtube_synthetic_media"),
         "youtube_previous_ids": v.get("youtube_previous_ids") or [],
         "connected": bool(_load_token()),
     }

@@ -17,6 +17,9 @@ Two auth modes, same `Backend` interface:
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import mimetypes
 import os
 
@@ -48,6 +51,28 @@ class _FirebaseStorageBucket:
 
     def blob(self, path: str) -> "_FirebaseStorageBlob":
         return _FirebaseStorageBlob(self._bucket, path, self._token)
+
+
+_UPLOAD_HOST = "://firebasestorage.googleapis.com/"
+
+
+def _close_upload(address: str) -> bool:
+    """Cancel an upload by its address. True if the store took the cancel —
+    it does for one cancelled before, too (measured 2026-12-14); False for one
+    that already has its file. An address that is not the store's is never
+    requested."""
+    if _UPLOAD_HOST not in str(address) or not str(address).startswith("https://"):
+        return False
+    req = urllib.request.Request(address, data=b"", method="POST",
+                                 headers={"X-Goog-Upload-Command": "cancel"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as reply:
+            return reply.status == 200
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404, 410):
+            return False
+        # The address is in the URL of this error; say only the status.
+        raise RuntimeError(f"Storage would not close an upload (HTTP {e.code}).") from None
 
 
 class _FirebaseStorageBlob:
@@ -113,6 +138,57 @@ class _FirebaseStorageBlob:
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", errors="replace")[:300]
                 raise RuntimeError(f"Storage upload failed (HTTP {e.code}): {body}") from e
+
+    def open_upload(self, size: int, content_type: str) -> str:
+        """Open a resumable upload of exactly `size` bytes to this object and
+        return its address. The address is on the storage host, carries an
+        upload id and not the token, and is all a client needs to write this
+        one object (measured 2026-12-14)."""
+        encoded = urllib.parse.quote(self._path, safe="")
+        req = urllib.request.Request(
+            f"https://firebasestorage.googleapis.com/v0/b/{self._bucket}/o?name={encoded}",
+            data=json.dumps({"name": self._path, "contentType": content_type}).encode(),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {self._token()}",
+                "Content-Type": "application/json",
+                "X-Goog-Upload-Protocol": "resumable",
+                "X-Goog-Upload-Command": "start",
+                "X-Goog-Upload-Header-Content-Length": str(size),
+                "X-Goog-Upload-Header-Content-Type": content_type,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as reply:
+                address = reply.headers.get("X-Goog-Upload-URL")
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace")[:300]
+            raise RuntimeError(f"Storage would not open an upload (HTTP {e.code}): {body}") from e
+        if not address or _UPLOAD_HOST not in address:
+            # Never say what came back: if it is an address, it is a credential.
+            raise RuntimeError("Storage opened an upload and gave no address for it.")
+        return address
+
+    def info(self) -> dict | None:
+        """The store's own size and MD5 of this object, or None if there is
+        no object. The MD5 is None when the store reports none."""
+        req = urllib.request.Request(
+            self._object_url(), method="GET",
+            headers={"Authorization": f"Bearer {self._token()}"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as reply:
+                meta = json.loads(reply.read())
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            body = e.read().decode("utf-8", errors="replace")[:300]
+            raise RuntimeError(f"Storage metadata read failed (HTTP {e.code}): {body}") from e
+        md5 = meta.get("md5Hash")
+        try:
+            md5 = base64.b64decode(md5, validate=True).hex() if md5 else None
+        except (binascii.Error, ValueError):
+            md5 = None
+        return {"size": int(meta["size"]), "md5": md5 if md5 and len(md5) == 32 else None}
 
     def exists(self) -> bool:
         req = urllib.request.Request(
@@ -402,3 +478,27 @@ class FirestoreBackend(Backend):
             return False
         blob.delete()
         return True
+
+    # --- a blob sent by somebody else ----------------------------------------
+    #
+    # Only where storage is reached with the project's own token (an API-key
+    # session, the hosted connector). With a service account the store has a
+    # different upload protocol, and nothing here asks for it.
+
+    def _sent_blob(self, path: str) -> "_FirebaseStorageBlob":
+        if not isinstance(self._bucket, _FirebaseStorageBucket):
+            raise NotImplementedError(
+                "this store opens no upload address: it is reached with a service "
+                "account, and an address is opened only with a project's own token")
+        return self._bucket.blob(path)
+
+    def open_upload(self, path: str, size: int, content_type: str | None = None) -> str:
+        ctype = content_type or mimetypes.guess_type(path)[0] or "application/octet-stream"
+        return self._sent_blob(path).open_upload(int(size), ctype)
+
+    def blob_info(self, path: str) -> dict | None:
+        return self._sent_blob(path).info()
+
+    def close_upload(self, address: str) -> bool:
+        self._sent_blob("x")  # the same refusal where there is no such address
+        return _close_upload(address)

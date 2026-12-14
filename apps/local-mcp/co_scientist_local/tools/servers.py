@@ -40,6 +40,57 @@ def _env_path(state: State, alias: str, env_name: str) -> str:
 _VALID_ENV_TYPES = {"conda", "venv", "module"}
 
 
+def env_name_problem(env_name: str, env_type: str | None = None) -> str | None:
+    """Why `env_name` cannot be the name of a registered env, or None.
+
+    The name is the record's id, and an id cannot hold a slash. A venv has no
+    name of its own — its path is what identifies it — so the path was given
+    as the name and the store's own refusal came back ("Invalid path … must
+    have an even number of segments", feedback f6127ef50f38). The path has a
+    field: `env_path`.
+    """
+    name = env_name if isinstance(env_name, str) else ""
+    if not name.strip():
+        return "env_name is empty — give the env a short name."
+    if "/" in name and env_type == "module":
+        return (f"env_name {name!r} holds a slash, and the name is the record's "
+                f"id. A module known as name/version cannot be registered under "
+                f"that name: register a short name for the notes' sake and load "
+                f"it in the command itself (`module load {name} && …`) with "
+                f"env_name=\"\".")
+    if "/" in name:
+        return (f"env_name {name!r} holds a slash, and the name is the record's "
+                f"id. Give a short name (the folder's own name will do: "
+                f"{name.rstrip('/').rsplit('/', 1)[-1]!r}) and pass the path as "
+                f"env_path.")
+    if name in (".", "..") or (name.startswith("__") and name.endswith("__")):
+        return f"env_name {name!r} cannot be a record's id — give a short plain name."
+    return None
+
+
+def _checked_env_path(env_type: str, env_path: str | None) -> str | None:
+    if env_path is None:
+        return None
+    path = env_path.strip()
+    if not path:
+        return None
+    if env_type == "module":
+        raise ValueError("env_path is for a venv or a conda prefix; an "
+                         "environment module is loaded by its name.")
+    if not path.startswith("/"):
+        raise ValueError(
+            f"env_path {env_path!r} is not an absolute path — it is used on the "
+            f"server as written (`. <env_path>/bin/activate` for a venv), where "
+            f"`~` and a relative path mean something else per shell.")
+    path = path.rstrip("/") or "/"
+    for tail in ("/bin/activate", "/bin"):
+        if path.endswith(tail):
+            raise ValueError(
+                f"env_path is the env's own folder, not {tail!r} inside it: "
+                f"{path[:-len(tail)]!r}.")
+    return path
+
+
 # ─── one machine, several entries ────────────────────────────────────────────
 #
 # The registry is keyed by alias, and nothing said that two aliases were one
@@ -355,14 +406,28 @@ def update_server_env(
     state: State, alias: str, env_name: str, *,
     notes: str | None = None, append_notes: bool = False,
     python_version: str | None = None, key_packages: list[str] | None = None,
+    env_type: str | None = None, env_path: str | None = None,
 ) -> dict:
     """Amend a registered env — its notes (replace, or append a dated line),
-    python version or key packages."""
+    python version, key packages, its type, or the path it lives at."""
+    if (problem := env_name_problem(env_name)):
+        raise NotFound(f"env {env_name!r} not registered on {alias!r} ({problem})")
     path = _env_path(state, alias, env_name)
     existing = state.backend.get_doc(path)
     if existing is None:
         raise NotFound(f"env {env_name!r} not registered on {alias!r}")
     fields: dict = {"updated_at": now_iso()}
+    if env_type is not None:
+        if env_type not in _VALID_ENV_TYPES:
+            raise ValueError(f"env_type must be one of {_VALID_ENV_TYPES}")
+        fields["env_type"] = env_type
+    kind = fields.get("env_type") or existing.get("env_type") or "conda"
+    if env_path is not None:
+        fields["env_path"] = _checked_env_path(kind, env_path)
+    elif env_type == "module" and existing.get("env_path"):
+        raise ValueError(
+            f"env {env_name!r} has env_path {existing['env_path']!r}; a module "
+            f"has none. Pass env_path=\"\" with env_type=\"module\" to drop it.")
     if notes is not None:
         fields["notes"] = _append_notes(existing.get("notes"), notes) if append_notes else notes
     if python_version is not None:
@@ -393,22 +458,40 @@ def add_server_env(
     python_version: str | None = None,
     key_packages: list[str] | None = None,
     notes: str | None = None,
+    env_path: str | None = None,
 ) -> dict:
-    """Register a conda/venv/module env on a known server."""
+    """Register a conda/venv/module env on a known server.
+
+    `env_name` is a short name and the record's id. `env_path` is where the
+    env lives on the server: required to ACTIVATE a venv (`submit_remote_job`
+    runs `. <env_path>/bin/activate`), optional for a conda env kept at a
+    prefix outside the envs folder.
+    """
     if state.backend.get_doc(_server_path(state, alias)) is None:
         raise NotFound(f"server {alias!r} not registered")
     if env_type not in _VALID_ENV_TYPES:
         raise ValueError(f"env_type must be one of {_VALID_ENV_TYPES}")
+    if (problem := env_name_problem(env_name, env_type)):
+        raise ValueError(problem)
     path = _env_path(state, alias, env_name)
     now = now_iso()
     doc = {
         "env_name": env_name, "env_type": env_type,
+        "env_path": _checked_env_path(env_type, env_path),
         "python_version": python_version,
         "key_packages": list(key_packages) if key_packages else None,
         "notes": notes,
         "created_at": now,
     }
     state.backend.set_doc(path, doc)  # idempotent (replace)
+    if env_type == "venv" and not doc["env_path"]:
+        # Said in the reply, not stored: the record is fine as a note of what
+        # exists; it is the launch that cannot use it.
+        return {**doc, "warning": (
+            f"registered, but a venv with no env_path cannot be entered: "
+            f"submit_remote_job(env_name={env_name!r}) will be refused. Say where "
+            f"it lives — update_server_env({alias!r}, {env_name!r}, "
+            f"env_path=\"/abs/path/to/venv\").")}
     return doc
 
 
@@ -424,8 +507,17 @@ def list_server_envs(state: State, alias: str) -> list[dict]:
 def delete_server_env(state: State, alias: str, env_name: str) -> bool:
     if state.backend.get_doc(_server_path(state, alias)) is None:
         raise NotFound(f"server {alias!r} not registered")
+    if env_name_problem(env_name):
+        return False          # such a name was never a record
     path = _env_path(state, alias, env_name)
     if state.backend.get_doc(path) is None:
         return False
     state.backend.delete_doc(path)
     return True
+
+
+def registered_env(state: State, alias: str, env_name: str) -> dict | None:
+    """The env record `env_name` on `alias`, or None when there is none."""
+    if env_name_problem(env_name):
+        return None
+    return state.backend.get_doc(_env_path(state, alias, env_name))

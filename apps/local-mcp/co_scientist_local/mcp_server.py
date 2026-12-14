@@ -3026,22 +3026,42 @@ def build_mcp(state: State) -> FastMCP:
         python_version: str | None = None,
         key_packages: list[str] | None = None,
         notes: str | None = None,
+        env_path: str | None = None,
     ) -> dict[str, Any]:
+        """Register an environment on a registered server.
+
+        `env_name` is a SHORT name (it is the record's id: no slash).
+        `env_type` is "conda" | "venv" | "module" and decides how
+        `submit_remote_job` enters it: `conda activate <name>`,
+        `. <env_path>/bin/activate`, `module load <name>`.
+
+        `env_path`: the absolute path of the env's own folder on the server.
+        A venv needs it — a venv has no name conda or anything else can look
+        up, and one registered without a path cannot be activated (the submit
+        is refused and says so). A conda env kept at a prefix takes it too.
+
+        Adding a name that exists REPLACES that record.
+        """
         return _servers.add_server_env(
             state, alias, env_name=env_name, env_type=env_type,
             python_version=python_version, key_packages=key_packages, notes=notes,
+            env_path=env_path,
         )
 
     @mcp.tool()
     def update_server_env(
         alias: str, env_name: str, notes: str | None = None, append_notes: bool = False,
         python_version: str | None = None, key_packages: list[str] | None = None,
+        env_type: str | None = None, env_path: str | None = None,
     ) -> dict[str, Any]:
         """Amend a registered env: `notes` (replace, or `append_notes=True` for a
-        dated line under the existing text), `python_version`, `key_packages`."""
+        dated line under the existing text), `python_version`, `key_packages`,
+        `env_type`, and `env_path` — the absolute path of the env's folder,
+        which a venv needs before `submit_remote_job` can activate it."""
         return _servers.update_server_env(
             state, alias, env_name, notes=notes, append_notes=append_notes,
-            python_version=python_version, key_packages=key_packages)
+            python_version=python_version, key_packages=key_packages,
+            env_type=env_type, env_path=env_path)
 
     @mcp.tool()
     def list_server_envs(alias: str) -> list[dict[str, Any]]:
@@ -3711,7 +3731,16 @@ def build_mcp(state: State) -> FastMCP:
         remote_workdir for the root rule. `params`: the arguments that define
         the run, as a dict — see record_analysis_run. `pipeline` /
         `pipeline_version`: the registered pipeline this run is made by —
-        checked before the server is touched; see record_analysis_run."""
+        checked before the server is touched; see record_analysis_run.
+
+        `env_name`: a registered env of that server, entered by its type —
+        conda `conda activate`, venv `. <env_path>/bin/activate`, module
+        `module load`. A name that is not registered is tried as a conda env.
+        **A job whose env cannot be entered is NOT started**: the reply is
+        `error` with `started: False` and the server's own message, and no run
+        is recorded. Until 2026-12-15 such a job started anyway, in the login
+        shell's default python, with the env's name on its record. Pass
+        `env_name=""` (or leave it out) when the command enters its own env."""
         return _ssh_ops.submit_remote_job(
             state, slug, analysis, command=command, server_alias=server_alias,
             env_name=env_name, workers=workers, local_dir=local_dir,
@@ -3841,7 +3870,21 @@ def build_mcp(state: State) -> FastMCP:
         not declare which files it wrote, so nothing can prove a file came from
         no recorded run. "7 checkpoints in the window, 0 recorded runs" is the
         answer — you draw the conclusion, then back-fill with create_analysis +
-        record_analysis_run and link via update_figure/update_table."""
+        record_analysis_run and link via update_figure/update_table.
+
+        `files` lists a fixed set of output suffixes (weights, tables, plots,
+        video, audio, logs), newest first. **Read `not_listed` too**: the other
+        recent files, counted by suffix — a format the list does not know
+        (.bam, .fastq, a new model format) shows there as a count, and
+        `not_scanned` names the folders left out (.git, site-packages, …).
+
+        An empty `files` is a result only when the reply has a `note`. `error`
+        (no `note`) means the scan could not look — ssh, a folder that is not
+        there, a `find` that failed — and `incomplete: true` with `find_errors`
+        means part of the tree could not be read. Until 2026-12-15 every call
+        returned an empty list (the remote `find` died on its date argument
+        and the failure was discarded): a "0 files" from before that date was
+        not a scan."""
         return _ssh_ops.scan_recent_outputs(
             state, alias, workdir=workdir, since_hours=since_hours, limit=limit)
 
@@ -4784,6 +4827,7 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         local_path: str | None = None, force: bool = False,
         playlist: str | None = None, thumbnail: str | None = None,
         retire_previous: bool = False,
+        contains_synthetic_media: bool | None = None,
     ) -> dict[str, Any]:
         """Upload a Video-tab item to YouTube (or update metadata if already
         uploaded). Defaults to privacy='unlisted' — set 'public' ONLY after the
@@ -4802,14 +4846,33 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         refusal is reported in `thumbnail_error` instead of failing the upload.
         On a 9:16 SHORT it only replaces the 16:9 renditions (search/suggested
         cards) — the Shorts feed's vertical thumbnail is NOT settable by the API,
-        and the result says so in `thumbnail.shorts_note`."""
+        and the result says so in `thumbnail.shorts_note`.
+        `contains_synthetic_media`: YouTube's declaration that the video holds
+        altered or synthetic content that looks real (a generated presenter, a
+        cloned voice, a realistic generated scene). Pass True or False when you
+        know which — whether a video needs it is the uploader's to say, and
+        YouTube accepts the upload either way. Left out, nothing is declared: a
+        new upload says so in `synthetic_media_not_declared`, a metadata update
+        keeps what the video already had."""
         return _youtube.youtube_upload(
             state, video_id, title=title, description=description, tags=tags,
             category_id=category_id, privacy=privacy, made_for_kids=made_for_kids,
             publish_at=publish_at, language=language, local_path=local_path,
             force=force, playlist=playlist, thumbnail=thumbnail,
             retire_previous=retire_previous,
+            contains_synthetic_media=contains_synthetic_media,
         )
+
+    @mcp.tool()
+    def youtube_set_synthetic_media(video_id: str, contains: bool) -> dict[str, Any]:
+        """Declare on ONE upload whether it holds altered or synthetic content
+        that looks real (YouTube's `containsSyntheticMedia`) — for a video that
+        went up without the declaration, or with the wrong one. `video_id` = a
+        Video-tab slug (its current upload) or a raw YouTube id. Nothing else
+        about the video changes: its settings, visibility and a pending
+        schedule are read first and sent back. The result says what YouTube
+        held before (`was`; None = no declaration)."""
+        return _youtube.youtube_set_synthetic_media(state, video_id, contains)
 
     @mcp.tool()
     def youtube_set_privacy(video_id: str, privacy: str) -> dict[str, Any]:

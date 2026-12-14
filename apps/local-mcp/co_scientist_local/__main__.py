@@ -149,7 +149,37 @@ def _check_claude_md_project_id(state: State) -> None:
 def _build_dev_state() -> State:
     pid = os.environ.get("CO_SCIENTIST_PROJECT_ID", "dev-project")
     uid = os.environ.get("CO_SCIENTIST_UID", "local-dev")
-    return State(project_id=pid, owner_uid=uid, backend=InMemoryBackend())
+    backend = InMemoryBackend()
+    _seed_memory(backend)
+    return State(project_id=pid, owner_uid=uid, backend=backend)
+
+
+def _seed_memory(backend: InMemoryBackend) -> None:
+    """Start the in-memory store from `CO_SCIENTIST_MEMORY_SEED`, if named.
+
+    A session starts two servers — the harness's own connection and the one
+    the model calls — and in memory they share nothing. A project both of them
+    see the same way has to come from a file both read:
+    `{"docs": {path: fields}, "blobs": {path: base64}}`.
+
+    A seed that is named and cannot be used stops the start. Carrying on empty
+    would look exactly like a run against the described project.
+    """
+    path = os.environ.get("CO_SCIENTIST_MEMORY_SEED", "").strip()
+    if not path:
+        return
+    import base64
+    try:
+        seed = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        if not isinstance(seed, dict):
+            raise ValueError("the file is not an object with `docs` / `blobs`")
+        for doc_path, fields in (seed.get("docs") or {}).items():
+            backend.set_doc(doc_path, fields)
+        for blob_path, content in (seed.get("blobs") or {}).items():
+            backend.put_blob(blob_path, base64.b64decode(content))
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        sys.exit(f"co-scientist-local: CO_SCIENTIST_MEMORY_SEED={path} could not be "
+                 f"loaded ({type(exc).__name__}: {exc}). Not starting on an empty store.")
 
 
 def _build_api_key_state() -> State:
