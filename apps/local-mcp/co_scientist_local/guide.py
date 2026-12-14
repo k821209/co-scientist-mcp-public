@@ -1116,9 +1116,14 @@ shared checklist and a unified, reverse-chronological feed of what's
 happening. Record planned work with `add_todo(text)` and flip items with
 `update_todo(todo_id, status="in_progress"|"done")` so the human sees
 progress. Routine writes (papers/sections/reviews) post to the timeline
-automatically; use `log_activity(title, detail)` for milestones or decisions
-that wouldn't otherwise appear. Read it back with `list_todos()` /
-`list_activity()`.
+automatically, and so do a file added to Materials, changed or removed and a
+change to the project memory or playbook; use `log_activity(title, detail)`
+for milestones or decisions that wouldn't otherwise appear. Read it back with
+`list_todos()` / `list_activity()`. `list_activity(since=<the ts of the last
+entry you read>)` returns only what was written after it — the way to learn
+what another session, a connector client or the user changed in the project
+since you last looked. An entry says that something changed and names it; read
+the material or the memory itself for the content.
 
 ## A paper someone else shared with you
 

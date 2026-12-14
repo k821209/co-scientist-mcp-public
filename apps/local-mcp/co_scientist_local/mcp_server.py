@@ -421,12 +421,23 @@ def build_mcp(state: State) -> FastMCP:
         return {"ok": True}
 
     @mcp.tool()
-    def list_activity(limit: int = 30) -> list[dict[str, Any]]:
+    def list_activity(limit: int = 30, since: str | None = None) -> list[dict[str, Any]]:
         """Return the most recent project timeline entries (newest first):
-        automatic events (paper/section/review changes, todo activity) plus any
-        notes logged with log_activity.
+        automatic events — a paper, section or comment changed, a to-do added
+        or done, a file added to Materials, changed or removed
+        (`material_added` / `material_updated` / `material_removed`), the
+        project memory or playbook changed (`memory_updated`,
+        `memory_archived`, `playbook_updated`) — plus any notes logged with
+        log_activity.
+
+        `since` (an ISO-8601 time) returns only what was written AFTER it:
+        pass back the `ts` of the newest entry you have read to ask "what has
+        changed since I last looked". It is how one agent learns what another
+        did in the project; there is nothing to subscribe to. An entry says
+        that something changed and names it — read the material or the memory
+        itself for the content.
         """
-        return _activity.list_timeline(state, limit=limit)
+        return _activity.list_timeline(state, limit=limit, since=since)
 
     # ─── papers ──────────────────────────────────────────────────────────────
     @mcp.tool()

@@ -15,8 +15,38 @@ ad-hoc notes the agent logs.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from ..state import State
 from ..util import new_id, now_iso
+
+# The most a title written here from someone's text may hold: one line, enough
+# to decide whether to go and read the thing it is about.
+TITLE_CHARS = 120
+
+
+def one_line(text: str, limit: int = TITLE_CHARS) -> str:
+    """The first line of `text` that says anything, cut to `limit` with a mark
+    where it was cut."""
+    line = next((ln.strip() for ln in (text or "").splitlines() if ln.strip()), "")
+    line = " ".join(line.split())
+    return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
+
+
+def _a_moment(value, name: str = "since") -> datetime:
+    """`value` as a moment in time. One with no zone is read as UTC, which is
+    what every `ts` here is written in."""
+    text = value.strip() if isinstance(value, str) else ""
+    try:
+        if not text:
+            raise ValueError
+        when = datetime.fromisoformat(text[:-1] + "+00:00" if text[-1] in "zZ" else text)
+    except ValueError:
+        raise ValueError(
+            f"{name}={value!r} is not a time this can read. Give an ISO-8601 time "
+            "such as 2026-12-14T10:00:00Z — the `ts` of the last entry you read can "
+            "be passed back as it is.") from None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def log_timeline(
@@ -46,13 +76,25 @@ def log_timeline(
         pass
 
 
-def list_timeline(state: State, limit: int = 50) -> list[dict]:
-    """Return the most recent timeline entries, newest first."""
+def list_timeline(state: State, limit: int = 50, since: str | None = None) -> list[dict]:
+    """Return the most recent timeline entries, newest first. With `since`,
+    only those written after that moment — after, not at, so the `ts` of the
+    last entry read can be handed back unchanged. An entry whose own time
+    cannot be read is kept: showing one that may be old is the smaller error
+    than hiding one that may be new."""
+    after = _a_moment(since) if since is not None else None
     try:
         items = state.backend.list_collection(state.project_path("timeline"))
     except Exception:  # pragma: no cover — empty collection is fine
         return []
     out = [{"id": i, **d} for i, d in items]
+    if after is not None:
+        def came_after(entry: dict) -> bool:
+            try:
+                return _a_moment(entry.get("ts")) > after
+            except ValueError:
+                return True
+        out = [e for e in out if came_after(e)]
     out.sort(key=lambda e: e.get("ts") or "", reverse=True)
     return out[:limit]
 

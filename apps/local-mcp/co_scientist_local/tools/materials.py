@@ -23,6 +23,7 @@ import unicodedata
 from ..backends.base import NotFound
 from ..state import State
 from ..util import new_id, now_iso
+from .activity import log_timeline
 
 # Filenames are user-supplied; keep only a safe basename for the blob key.
 # Preserve Unicode letters/digits (Hangul etc.) — GCS/Storage object names
@@ -62,6 +63,23 @@ def _materials_collection(state: State) -> str:
 
 def _material_path(state: State, material_id: str) -> str:
     return state.project_path("materials", material_id)
+
+
+# ── the timeline ─────────────────────────────────────────────────────────────
+# A file added, changed or removed is a change someone else working in the
+# project has to be able to find out about without being told (feedback
+# f235c4b90a1c). Each is one entry, written after the change has happened.
+
+def log_added(state: State, doc: dict) -> None:
+    log_timeline(state, event_type="material_added", title=doc.get("filename"),
+                 detail={"material_id": doc.get("material_id"),
+                         "size_bytes": doc.get("size_bytes")})
+
+
+def log_updated(state: State, doc: dict, changed: list[str]) -> None:
+    """`changed` names what is different: "file", "note"."""
+    log_timeline(state, event_type="material_updated", title=doc.get("filename"),
+                 detail={"material_id": doc.get("material_id"), "changed": changed})
 
 
 def add_material(
@@ -125,6 +143,7 @@ def add_material(
         "updated_at": now,
     }
     state.backend.set_doc(_material_path(state, material_id), doc)
+    log_added(state, doc)
     return {**doc, "dashboard_url": state.dashboard_url("materials")}
 
 
@@ -166,7 +185,11 @@ def update_material(
             "blob_path": blob_path,
         })
     state.backend.update_doc(path, fields)
-    return {**existing, **fields}
+    after = {**existing, **fields}
+    log_updated(state, {**after, "material_id": material_id},
+                [what for what, given in (("file", local_path), ("note", ai_note))
+                 if given is not None])
+    return after
 
 
 def list_materials(state: State) -> list[dict]:
@@ -236,6 +259,8 @@ def delete_material(state: State, material_id: str) -> bool:
     if doc.get("blob_path"):
         state.backend.delete_blob(doc["blob_path"])
     state.backend.delete_doc(path)
+    log_timeline(state, event_type="material_removed", title=doc.get("filename"),
+                 detail={"material_id": material_id})
     return True
 
 

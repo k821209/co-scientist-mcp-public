@@ -21,6 +21,7 @@ import hashlib
 
 from ..state import State
 from ..util import now_iso
+from .activity import log_timeline, one_line
 
 _MEMORY_DOC = ("memory", "main")
 # Project-specific skills/playbooks the user defines in the Memory tab. Read at
@@ -60,6 +61,11 @@ _KINDS = {
                   " To add one fact, append_project_memory needs no read."),
     _SKILLS_DOC: ("project playbook", "get_project_skills", ""),
 }
+# What a change to each is called on the timeline, so that someone else working
+# in the project can find out the memory moved without being told (feedback
+# f235c4b90a1c). The entry says that it changed and by how much; of the text it
+# carries one line at most, and only of what was added.
+_EVENTS = {_MEMORY_DOC: "memory_updated", _SKILLS_DOC: "playbook_updated"}
 _SHOWN_LINES = 3       # of what would be lost, in a refusal
 _SHOWN_CHARS = 160     # of each
 
@@ -122,10 +128,12 @@ def _replace(state: State, doc: tuple, content: str) -> dict:
     path = state.project_path(*doc)
     known = state.read_copies.get(path)
     now = now_iso()
+    was: dict = {}
 
     def change(stored: dict | None) -> dict:
         stored = stored or {}
         text = stored.get("content", "")
+        was["text"] = text
         if known is None:
             # Never read here. An empty document has nothing to lose.
             if text.strip():
@@ -139,7 +147,12 @@ def _replace(state: State, doc: tuple, content: str) -> dict:
             "updated_by": "claude",
         }
 
-    return _shown(state, doc, state.backend.swap_doc(path, change))
+    written = state.backend.swap_doc(path, change)
+    if content != was.get("text"):
+        log_timeline(state, event_type=_EVENTS[doc],
+                     detail={"how": "replaced", "chars": len(content),
+                             "was": len(was.get("text") or "")})
+    return _shown(state, doc, written)
 
 
 def get_project_memory(state: State) -> dict:
@@ -206,7 +219,10 @@ def append_project_memory(state: State, note: str) -> dict:
         }
 
     path = state.project_path(*_MEMORY_DOC)
-    return _shown(state, _MEMORY_DOC, state.backend.swap_doc(path, change))
+    written = state.backend.swap_doc(path, change)
+    log_timeline(state, event_type=_EVENTS[_MEMORY_DOC], title=one_line(note),
+                 detail={"how": "appended", "chars": len(note)})
+    return _shown(state, _MEMORY_DOC, written)
 
 
 # ── the archive ─────────────────────────────────────────────────────────────
@@ -335,6 +351,8 @@ def archive_project_memory(state: State, passage: str, title: str, summary: str,
         if not was_there:
             state.backend.delete_doc(path)
         raise
+    log_timeline(state, event_type="memory_archived", title=title,
+                 detail={"entry_id": entry_id, "chars": len(passage)})
     return {"entry": _row(entry_id, entry), "memory": dict(sizes)}
 
 
