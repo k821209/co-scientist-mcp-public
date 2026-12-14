@@ -398,6 +398,39 @@ class _NoActivation(ValueError):
     """The named env cannot be activated as it is registered."""
 
 
+# Where the installer puts the binary when nobody chose: `~/.local/bin` (the
+# install script), `~/bin`, `~/micromamba/bin` (older write-ups).
+_MICROMAMBA_HOMES = ("$HOME/.local/bin/micromamba", "$HOME/bin/micromamba",
+                     "$HOME/micromamba/bin/micromamba")
+
+
+def _micromamba_activation(where: str | None, env_name: str) -> str:
+    """Enter a micromamba env with the one call its own shell hook makes.
+
+    `micromamba activate` is a shell FUNCTION the hook defines, and the hook
+    is installed in a startup file a job's shell does not read. Under that
+    function is `micromamba shell activate`, which prints the exports: no
+    function, no startup file, and `-s posix` reads the same in bash, sh and
+    zsh — the launch runs in whatever the account's login shell is.
+
+    The binary is looked for because the same startup file is what put it on
+    PATH: what the shell names (`MAMBA_EXE`), then PATH, then the home
+    folders an installer uses. Not found is said in words on stderr, which
+    the refusal carries back.
+    """
+    target = f"-p {shlex.quote(where)}" if where else f"-n {shlex.quote(env_name)}"
+    homes = " ".join(f'"{h}"' for h in _MICROMAMBA_HOMES)
+    return (
+        '{ _mm="${MAMBA_EXE:-}"; [ -x "$_mm" ] || '
+        "_mm=$(command -v micromamba 2>/dev/null) || _mm=; "
+        f'for _c in {homes}; do [ -n "$_mm" ] && break; '
+        '[ -x "$_c" ] && _mm=$_c; done; '
+        '[ -n "$_mm" ] || { echo "micromamba was not found: not $MAMBA_EXE, '
+        'not on PATH, not in ~/.local/bin, ~/bin or ~/micromamba/bin" >&2; '
+        "false; }; } && "
+        f'_act=$("$_mm" shell activate -s posix {target}) && eval "$_act"')
+
+
 def _activation(state: State, server: dict, env_name: str) -> str:
     """The shell line that puts a job inside `env_name` on `server`.
 
@@ -427,6 +460,8 @@ def _activation(state: State, server: dict, env_name: str) -> str:
         return ("{ command -v module >/dev/null 2>&1 || "
                 ". /etc/profile.d/modules.sh; } && "
                 f"module load {shlex.quote(env_name)}")
+    if kind == "micromamba":
+        return _micromamba_activation(where, env_name)
     target = shlex.quote(where or env_name)
     if server.get("conda_root"):
         return (f"source {shlex.quote(server['conda_root'])}/etc/profile.d/conda.sh"
@@ -671,11 +706,12 @@ def submit_remote_job(
             "ways_forward": (
                 f"The line above is what was run. If the env is a venv or lives "
                 f"at a path, register that — add_server_env / update_server_env("
-                f"{server_alias!r}, …, env_type=, env_path=). If `conda` itself "
-                f"was not found, set the server's conda_root (update_server). To "
-                f"run with no activation and enter the env inside the command "
-                f"(`micromamba run -n <env> …`, a venv's python by its path), "
-                f"pass env_name=\"\"."),
+                f"{server_alias!r}, …, env_type=, env_path=). An env made with "
+                f"micromamba, on a machine with no `conda`, is its own kind: "
+                f"env_type=\"micromamba\". If `conda` itself was not found, set "
+                f"the server's conda_root (update_server). To run with no "
+                f"activation and enter the env inside the command (a venv's "
+                f"python by its path), pass env_name=\"\"."),
         }
     if rc != 0:
         return {

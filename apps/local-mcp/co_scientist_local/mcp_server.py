@@ -3031,14 +3031,20 @@ def build_mcp(state: State) -> FastMCP:
         """Register an environment on a registered server.
 
         `env_name` is a SHORT name (it is the record's id: no slash).
-        `env_type` is "conda" | "venv" | "module" and decides how
-        `submit_remote_job` enters it: `conda activate <name>`,
-        `. <env_path>/bin/activate`, `module load <name>`.
+        `env_type` is "conda" | "micromamba" | "venv" | "module" and decides
+        how `submit_remote_job` enters it: `conda activate <name>`,
+        `micromamba shell activate` (no `conda` needed on the machine),
+        `. <env_path>/bin/activate`, `module load <name>`. An env made with
+        micromamba on a machine that has no conda is "micromamba": as "conda"
+        it cannot be entered and the job is refused.
 
         `env_path`: the absolute path of the env's own folder on the server.
         A venv needs it — a venv has no name conda or anything else can look
         up, and one registered without a path cannot be activated (the submit
-        is refused and says so). A conda env kept at a prefix takes it too.
+        is refused and says so). A conda or micromamba env takes it too: by
+        name, micromamba looks under its root prefix as a shell with no
+        startup file sees it, so give the path when the envs are kept
+        elsewhere.
 
         Adding a name that exists REPLACES that record.
         """

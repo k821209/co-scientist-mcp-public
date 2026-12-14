@@ -37,7 +37,20 @@ def _env_path(state: State, alias: str, env_name: str) -> str:
     return f"users/{state.owner_uid}/servers/{alias}/envs/{env_name}"
 
 
-_VALID_ENV_TYPES = {"conda", "venv", "module"}
+# In the order they are named to a person. micromamba is its own kind: one
+# binary, no `conda.sh` beside it and usually no `conda` on the machine, so
+# `conda activate` cannot enter an env it made.
+_VALID_ENV_TYPES = ("conda", "micromamba", "venv", "module")
+
+
+def _checked_env_type(env_type: str) -> str:
+    if env_type not in _VALID_ENV_TYPES:
+        raise ValueError(
+            f"env_type {env_type!r} is not one of "
+            + ", ".join(_VALID_ENV_TYPES)
+            + " — an env made with mamba or conda is \"conda\", one made with "
+              "micromamba alone is \"micromamba\".")
+    return env_type
 
 
 def env_name_problem(env_name: str, env_type: str | None = None) -> str | None:
@@ -75,8 +88,8 @@ def _checked_env_path(env_type: str, env_path: str | None) -> str | None:
     if not path:
         return None
     if env_type == "module":
-        raise ValueError("env_path is for a venv or a conda prefix; an "
-                         "environment module is loaded by its name.")
+        raise ValueError("env_path is for a venv or a conda / micromamba "
+                         "prefix; an environment module is loaded by its name.")
     if not path.startswith("/"):
         raise ValueError(
             f"env_path {env_path!r} is not an absolute path — it is used on the "
@@ -418,9 +431,7 @@ def update_server_env(
         raise NotFound(f"env {env_name!r} not registered on {alias!r}")
     fields: dict = {"updated_at": now_iso()}
     if env_type is not None:
-        if env_type not in _VALID_ENV_TYPES:
-            raise ValueError(f"env_type must be one of {_VALID_ENV_TYPES}")
-        fields["env_type"] = env_type
+        fields["env_type"] = _checked_env_type(env_type)
     kind = fields.get("env_type") or existing.get("env_type") or "conda"
     if env_path is not None:
         fields["env_path"] = _checked_env_path(kind, env_path)
@@ -460,17 +471,17 @@ def add_server_env(
     notes: str | None = None,
     env_path: str | None = None,
 ) -> dict:
-    """Register a conda/venv/module env on a known server.
+    """Register a conda/micromamba/venv/module env on a known server.
 
     `env_name` is a short name and the record's id. `env_path` is where the
     env lives on the server: required to ACTIVATE a venv (`submit_remote_job`
-    runs `. <env_path>/bin/activate`), optional for a conda env kept at a
-    prefix outside the envs folder.
+    runs `. <env_path>/bin/activate`), optional for a conda or micromamba env
+    — needed there only when the env is kept at a prefix its tool would not
+    find by name.
     """
     if state.backend.get_doc(_server_path(state, alias)) is None:
         raise NotFound(f"server {alias!r} not registered")
-    if env_type not in _VALID_ENV_TYPES:
-        raise ValueError(f"env_type must be one of {_VALID_ENV_TYPES}")
+    _checked_env_type(env_type)
     if (problem := env_name_problem(env_name, env_type)):
         raise ValueError(problem)
     path = _env_path(state, alias, env_name)

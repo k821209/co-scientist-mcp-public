@@ -706,7 +706,7 @@ A revert in the dashboard flips the pair back and marks it `rejected`.
 ## Compute resources
 
 The user's compute — HPC nodes, lab workstations, their cores/RAM/GPUs
-and conda/venv/module environments — is **structured data**, not memory.
+and conda/micromamba/venv/module environments — is **structured data**, not memory.
 It lives in the ACCOUNT-wide servers registry (`/users/{{uid}}/servers`,
 shared across every project; managed on the dashboard **Servers** page) and
 drives each project's **Runs tab**, the politeness caps, and
@@ -719,7 +719,9 @@ drives each project's **Runs tab**, the politeness caps, and
 - **An env's name is a short name; where it lives is `env_path`.** A venv has
   no name anything can look up, so it is registered with the absolute path of
   its folder (`add_server_env(alias, "pc2", "venv", env_path="/…/pc2")`), and
-  `submit_remote_job` activates it from there. A job whose env cannot be
+  `submit_remote_job` activates it from there. An env made with micromamba
+  on a machine with no `conda` is `env_type="micromamba"` — as "conda" it
+  cannot be entered. A job whose env cannot be
   entered is not started — the reply says so, with the server's own message.
 - **One entry per machine.** A spec that was guessed or has changed, a port
   that is not 22 (`port=`), an entry that was switched off: all of it is
