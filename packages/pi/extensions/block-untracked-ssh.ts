@@ -147,6 +147,29 @@ const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const DETACHES =
   /\bnohup\b|\bsetsid\b|\bdisown\b|\bscreen\s+-d\w*|\btmux\s+new(?:-session)?\b[^\n]*?\s-d\b|(?<![&|<>])&(?![&|>])/i;
+// The same two halves apart: the words are read everywhere, the `&` only where
+// a shell reads it.
+const DETACHES_BY_NAME =
+  /\bnohup\b|\bsetsid\b|\bdisown\b|\bscreen\s+-d\w*|\btmux\s+new(?:-session)?\b[^\n]*?\s-d\b/i;
+const BACKGROUNDS = /(?<![&|<>])&(?![&|>])/;
+// A heredoc handed to a program that is not a shell is that program's input,
+// and a `&` in it is that language's: Python's and R's "and". A few-second
+// read written `ssh host 'python - <<EOF … EOF'` was stopped as a job left
+// running because the script held `a & b` (feedback bfa3bfbdb4f3). Such a body
+// is not read for the shell's `&` when the remote line names one of these
+// programs and names nothing that takes its input as commands. Everything else
+// about it is read as before: the words above, and the rest of the line.
+const OTHER_LANGUAGE = /^(?:python[\d.]*|pypy[\d.]*|perl|ruby|node|rscript|r|julia)$/;
+const READS_COMMANDS = new Set([
+  ...SHELLS, ...REMOTE_PROGRAMS,
+  "eval", "xargs", "parallel", "su", "at", "batch", "sbatch", "qsub", "screen", "tmux",
+]);
+// What such a script can still hand to a shell: a command string that ends in
+// `&` — os.system("train.sh > log &"). `" & ".join(…)` and `a & b` do not
+// read that way.
+const AMPERSAND_ENDS_A_STRING = /[^\s"'&|<>]\s*&\s*["']/;
+// The ssh options that take a value, so the host can be told from one.
+const SSH_VALUE_OPTIONS = new Set("BbcDEeFIiJLlmOoPpQRSWw");
 const NESTING_LIMIT = 4;
 const TOKEN_RE = /[A-Za-z0-9_.@-]+/g;
 // Rule 2 only: is there an ssh or a copy on the line at all.
@@ -159,17 +182,43 @@ export class Unreadable extends Error {}
 
 interface Word { text: string; quoted: boolean; at: number }
 interface Command { words: Word[]; stop: number; background: boolean; inner: string[]; payload: string }
-export interface RemoteCall { remote: string; background: boolean }
+export interface RemoteCall { remote: string; shell: string; script: string; background: boolean }
 
 /** The command with the heredoc bodies it merely WRITES removed. A body fed to
  *  ssh (`ssh host bash <<EOF … EOF`) is the remote command and stays. */
 export function executableText(command: string): string {
   return command.replace(HEREDOC, (whole: string, _q: string, tag: string, _body: string, offset: number) => {
-    const head = command.slice(0, offset);
-    const parts = head ? head.split(SEPARATOR) : [""];
-    const last = parts[parts.length - 1];
-    return /\bssh\b/.test(last) ? whole : "<<" + tag + "\n" + tag;
+    const last = ownCommand(command.slice(0, offset));
+    return /\b(?:ssh|autossh|mosh)\b/.test(last) ? whole : "<<" + tag + "\n" + tag;
   });
+}
+
+/** The end of `head` that is one command: what follows the last separator
+ *  standing outside quotes. Cutting at every `;` read `ssh gpu 'prep; sh'
+ *  <<EOF` as a heredoc given to `sh'`, dropped its body as data, and the job
+ *  the body started went through (found 2026-12-17). Earlier heredoc bodies
+ *  are taken out first: an apostrophe in one is not a quote. */
+export function ownCommand(whole: string): string {
+  const head = whole.replace(new RegExp(HEREDOC.source, HEREDOC.flags), "");
+  const separator = new RegExp(SEPARATOR.source, "y");
+  let start = 0;
+  let i = 0;
+  let quote = "";
+  while (i < head.length) {
+    const ch = head[i];
+    if (ch === "\\" && quote !== "'") { i += 2; continue; }
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else {
+      separator.lastIndex = i;
+      const found = separator.exec(head);
+      if (found) { start = i = i + found[0].length; continue; }
+    }
+    i += 1;
+  }
+  return head.slice(start);
 }
 
 function basename(text: string): string {
@@ -325,8 +374,57 @@ function commands(line: string): Command[] {
   return out;
 }
 
-/** What this line hands to a remote machine, one entry per `ssh` it runs.
- *  Throws `Unreadable` when it cannot tell. */
+/** What `ssh` sends to the other side: its words after the options and the
+ *  host, joined the way ssh joins them. null when no host is found. */
+export function remoteLine(words: string[]): string | null {
+  let k = 0;
+  while (k < words.length && words[k].length > 1 && words[k].startsWith("-")) {
+    const letters = words[k].slice(1);
+    const first = [...letters].findIndex((letter) => SSH_VALUE_OPTIONS.has(letter));
+    if (first >= 0 && first === letters.length - 1) k += 1;   // its value is the next word
+    k += 1;
+  }
+  if (k >= words.length) return null;
+  return words.slice(k + 1).join(" ");
+}
+
+/** [what a shell reads of the remote line, the heredocs another language
+ *  reads] — or null when no heredoc here is another program's input, and the
+ *  call is judged whole as it always was. */
+function shellAndScript(theirs: string | null, payload: string): [string, string] | null {
+  if (theirs === null) return null;
+  let cut: Command[];
+  try {
+    cut = commands(theirs);
+  } catch (error) {
+    if (error instanceof Unreadable) return null;
+    throw error;
+  }
+  const bodies = cut.filter((command) => command.payload).map((command) => command.payload);
+  if (!bodies.length && !payload) return null;
+  const names = new Set(cut.flatMap((command) => command.words.map((w) => basename(w.text))));
+  const another = [...names].some((name) => OTHER_LANGUAGE.test(name));
+  if ([...names].some((name) => READS_COMMANDS.has(name)) || !another) return null;
+  let shell = theirs;
+  for (const body of bodies) {
+    const at = shell.indexOf(body);
+    shell = shell.slice(0, at) + shell.slice(at + body.length);
+  }
+  return [shell, [...bodies, ...(payload ? [payload] : [])].join("\n")];
+}
+
+/** Does this remote call leave something running when it returns? */
+export function leavesRunning(call: RemoteCall): boolean {
+  return call.background
+    || DETACHES_BY_NAME.test(call.remote)
+    || BACKGROUNDS.test(call.shell)
+    || AMPERSAND_ENDS_A_STRING.test(call.script);
+}
+
+/** What this line hands to a remote machine, one entry per `ssh` it runs:
+ *  `shell` is the part of `remote` a shell reads and `script` the heredocs
+ *  another language reads (empty unless one is). Throws `Unreadable` when it
+ *  cannot tell. */
 export function remoteCalls(line: string, depth = 0): RemoteCall[] {
   if (depth > NESTING_LIMIT) throw new Unreadable("nested too deep to follow");
   const found: RemoteCall[] = [];
@@ -356,8 +454,15 @@ export function remoteCalls(line: string, depth = 0): RemoteCall[] {
       if (quoted && position) continue;
       // `nohup ssh …`, `setsid ssh …`: left running from this side.
       const ahead = words.filter((w) => w.at < at && !w.quoted).map((w) => w.text).join(" ");
+      const remote = line.slice(at, command.stop) + "\n" + command.payload;
+      const split = shellAndScript(
+        basename(text) === "ssh" ? remoteLine(words.slice(position + 1).map((w) => w.text)) : null,
+        command.payload,
+      );
       found.push({
-        remote: line.slice(at, command.stop) + "\n" + command.payload,
+        remote,
+        shell: split ? split[0] : remote,
+        script: split ? split[1] : "",
         background: command.background || /\b(nohup|setsid)\b/i.test(ahead),
       });
       break;
@@ -389,8 +494,8 @@ export function blockedTarget(command: string, aliases: Set<string>): string | n
     return null;
   }
   for (const call of calls) {
-    if (!(call.background || DETACHES.test(call.remote))) continue;
-    let tokens = call.remote.match(TOKEN_RE) ?? [];
+    if (!leavesRunning(call)) continue;
+    let tokens: string[] = call.remote.match(TOKEN_RE) ?? [];
     // `ssh $h …` in a loop names its machines somewhere else on the line.
     if (call.remote.includes("$")) tokens = [...tokens, ...everywhere];
     const hit = tokens.find((token) => aliases.has(token));

@@ -371,6 +371,7 @@ def update_server(
     active: bool | None = None,
     port: int | None = None,
     same_machine_as: str | None = None,
+    load_is_shared: bool | None = None,
 ) -> dict:
     """Amend a registered server. `notes` REPLACES the notes; with
     `append_notes=True` it is added as a new dated line under what is there —
@@ -398,6 +399,7 @@ def update_server(
     if notes is not None:
         fields["notes"] = _append_notes(existing.get("notes"), notes) if append_notes else notes
     if active is not None: fields["active"] = active
+    if load_is_shared is not None: fields["load_is_shared"] = bool(load_is_shared)
     if port is not None:
         _check_port(port)
         fields["port"] = port

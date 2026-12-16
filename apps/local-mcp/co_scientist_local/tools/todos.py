@@ -43,17 +43,45 @@ def add_todo(state: State, text: str, paper_slug: str | None = None) -> dict:
     return {"id": tid, **doc}
 
 
-def list_todos(state: State, status: str | None = None) -> list[dict]:
+# How much of an item's text the short form of the list shows. Enough to tell
+# which item it is and what it is about; the rest is read by its id.
+BRIEF_CHARS = 200
+
+
+def list_todos(state: State, status: str | None = None, brief: bool = False,
+               todo_id: str | None = None) -> list[dict]:
     """List the project's to-do items, oldest first. Optionally filter by
-    status ("open" | "in_progress" | "done")."""
+    status ("open" | "in_progress" | "done").
+
+    `brief` shows the first `BRIEF_CHARS` characters of each item's text and
+    adds `text_chars`, its whole length; an item that was cut carries
+    `clipped: True`, so a cut text is never taken for a whole one. `todo_id`
+    returns that one item, whole."""
     if status is not None and status not in _STATUSES:
         raise ValueError(f"invalid status: {status!r}")
+    if todo_id is not None:
+        found = state.backend.get_doc(state.project_path("todos", todo_id))
+        if found is None:
+            raise ValueError(f"todo {todo_id!r} not found")
+        return [{"id": todo_id, **found}]
     items = state.backend.list_collection(state.project_path("todos"))
     out = [{"id": i, **d} for i, d in items]
     if status is not None:
         out = [t for t in out if t.get("status") == status]
     out.sort(key=lambda t: t.get("created_at") or "")
+    if brief:
+        out = [_brief(item) for item in out]
     return out
+
+
+def _brief(item: dict) -> dict:
+    text = item.get("text")
+    text = text if isinstance(text, str) else ""
+    short = {**item, "text_chars": len(text)}
+    if len(text) > BRIEF_CHARS:
+        short["text"] = text[:BRIEF_CHARS] + "…"
+        short["clipped"] = True
+    return short
 
 
 def update_todo(

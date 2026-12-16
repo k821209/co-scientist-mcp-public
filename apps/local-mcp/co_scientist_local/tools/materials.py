@@ -242,12 +242,29 @@ def get_material(
         # this function used to report success for a path that could not be
         # opened, so the claim is checked rather than assumed.
         raise OSError(f"wrote {out} but it is not openable by that path")
-    return {
+    reply = {
         "path": str(out.resolve()),
         "filename": _nfc(doc.get("filename") or ""),
         "size_bytes": len(data),
         "content_type": doc.get("content_type"),
     }
+    # Said here because this is the last moment before the file is read: once
+    # its text is in the conversation, a warning is too late (feedback
+    # 62d5579b61a7). The kinds come from the page the text was pasted into.
+    kinds = [str(k) for k in (doc.get("looks_like_secret") or []) if k]
+    if kinds:
+        reply["looks_like_secret"] = kinds
+        reply["caution"] = (
+            f"When this was pasted into Materials it looked like it holds {_listed(kinds)}. "
+            "Do not print or quote its content. Look at its shape first (line count, the "
+            "first few characters of a line) — and if it is a secret, tell the user: it "
+            "belongs in the account's secret store (set_user_secret), and this material "
+            "should be deleted once they agree.")
+    return reply
+
+
+def _listed(kinds: list[str]) -> str:
+    return kinds[0] if len(kinds) == 1 else f"{', '.join(kinds[:-1])} and {kinds[-1]}"
 
 
 def delete_material(state: State, material_id: str) -> bool:

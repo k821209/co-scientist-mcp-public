@@ -385,11 +385,23 @@ def build_mcp(state: State) -> FastMCP:
         return _todos.add_todo(state, text, paper_slug=paper_slug)
 
     @mcp.tool()
-    def list_todos(status: str | None = None) -> list[dict[str, Any]]:
+    def list_todos(
+        status: str | None = None,
+        brief: bool = False,
+        todo_id: str | None = None,
+    ) -> list[dict[str, Any]]:
         """List the project's to-do items (oldest first). Optionally filter by
         status: "open", "in_progress", or "done".
+
+        A to-do can be a page long, and a project can hold dozens. When the
+        whole list is more than you need — or more than one reply can carry —
+        `brief=True` returns every item with the first 200 characters of its
+        text, `text_chars` (the length of the whole text) and `clipped: true`
+        on the ones that were cut. Read one item whole with `todo_id="<id>"`.
+        Before rewriting an item with `update_todo(text=…)`, read it whole:
+        the text you pass replaces all of it, not the part the short form showed.
         """
-        return _todos.list_todos(state, status=status)
+        return _todos.list_todos(state, status=status, brief=brief, todo_id=todo_id)
 
     @mcp.tool()
     def update_todo(
@@ -1182,6 +1194,11 @@ def build_mcp(state: State) -> FastMCP:
         Writes to `dest_path` if given, else `dest_dir`/<original-filename>.
         Returns {path, filename, size_bytes, content_type}. After this,
         read the file from the returned path with your normal file tools.
+
+        A reply with `looks_like_secret` and `caution` is a file that looked
+        like it held a key or a password when the user pasted it into the
+        dashboard: read the caution before the file, and do not print its
+        content. `list_materials` carries the same `looks_like_secret`.
         """
         return _materials.get_material(
             state, material_id, dest_dir=dest_dir, dest_path=dest_path,
@@ -3008,11 +3025,20 @@ def build_mcp(state: State) -> FastMCP:
         conda_root: str | None = None,
         port: int | None = None,
         same_machine_as: str | None = None,
+        load_is_shared: bool | None = None,
     ) -> dict[str, Any]:
         """Amend a registered server — EVERY field `add_server` takes can be
         corrected here, so a wrong or changed spec is fixed on the entry and
         never by registering the machine again. `active=True` brings back an
         entry that was switched off, with its notes.
+
+        `load_is_shared=True` says the machine is an instance shared with
+        other tenants: its load average includes their work, which `ps` there
+        does not show. `submit_remote_job` then reports a load above the core
+        count as a warning and does not refuse for it (the cap on `workers`
+        stays). Set it from what the USER says about the machine — it is a
+        fact about the server, not a way past one refusal; for one job on an
+        ordinary machine the answer is still the user's yes to `force`.
 
         `notes` holds MEASURED facts about the machine (egress speed, a
         warm-up that looks like a slow API, a loopback-only service and its
@@ -3026,6 +3052,7 @@ def build_mcp(state: State) -> FastMCP:
             notes=notes, append_notes=append_notes,
             memory_gb=memory_gb, gpus=gpus, ssh_key=ssh_key, conda_root=conda_root,
             port=port, same_machine_as=same_machine_as,
+            load_is_shared=load_is_shared,
         )
         _servers_cache.write_servers_cache(state)   # the guard reads a file
         return out

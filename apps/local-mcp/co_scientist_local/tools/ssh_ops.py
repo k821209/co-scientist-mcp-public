@@ -176,9 +176,12 @@ def server_status(
                 continue
 
     warnings: list[str] = []
+    shared = bool(server.get("load_is_shared"))
     if load.get("load_1") is not None and load["load_1"] >= cores:
         warnings.append(
-            f"load avg 1min={load['load_1']:.2f} >= {cores} cores; another user may be busy"
+            f"load avg 1min={load['load_1']:.2f} >= {cores} cores; "
+            + ("this machine is registered as shared, so it may be other tenants' work "
+               "that `ps` here does not show" if shared else "another user may be busy")
         )
     if mem.get("total_gb") and mem.get("available_gb") is not None:
         if mem["available_gb"] < max(2, mem["total_gb"] * 0.10):
@@ -194,7 +197,7 @@ def server_status(
     polite_max = int(cores * (server.get("polite_max_cores_pct") or 50) / 100)
     return {
         "alias": alias, "host": server["host"], "online": True,
-        "cores": cores, "load": load, "memory": mem,
+        "cores": cores, "load": load, "load_is_shared": shared, "memory": mem,
         "other_users_heavy_count": others_heavy,
         "our_running": our_running,
         "dead_pids": dead_pids,
@@ -546,10 +549,29 @@ def submit_remote_job(
     if not force:
         load_1 = (status.get("load") or {}).get("load_1")
         if load_1 is not None and load_1 >= server["cores"]:
-            return {
-                "error": f"{server_alias} load avg {load_1:.2f} >= {server['cores']} cores; "
-                         "another user appears busy. Pass force=True to override."
-            }
+            # On an instance shared with other tenants the load average is
+            # theirs as much as ours: it does not show in `ps` here, and it
+            # does not go down by waiting. Refusing for it stopped a job that
+            # needed two idle GPUs, every time, and `force` became the habit
+            # (feedback 7ee0c7a6a170). Whether a machine is that kind is a
+            # fact about the machine, said once in the registry — so the
+            # refusal stays for every other server, and here it is a line
+            # the caller reads.
+            if server.get("load_is_shared"):
+                polite_warnings.append(
+                    f"{server_alias} load avg {load_1:.2f} >= {server['cores']} cores — "
+                    "not refused: this server is registered with load_is_shared, its "
+                    "load includes other tenants' work. A job that needs many cores "
+                    "will still be slow at this load.")
+            else:
+                return {
+                    "error": f"{server_alias} load avg {load_1:.2f} >= {server['cores']} cores; "
+                             "another user appears busy. Pass force=True to override. "
+                             "If this machine is an instance shared with other tenants — "
+                             "their work is in the load and not in `ps` here — that is "
+                             "said once, from what the user says about the machine: "
+                             f"update_server({server_alias!r}, load_is_shared=True)."
+                }
         if workers is not None and workers > polite_workers:
             return {
                 "error": f"requested {workers} workers > polite cap {polite_workers} "
