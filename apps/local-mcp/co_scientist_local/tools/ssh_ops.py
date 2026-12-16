@@ -509,6 +509,7 @@ def submit_remote_job(
     # left and returned `existing: true` with `run_key: null`, which reads like
     # a successful no-op (feedback 22147cb7e721, twice in one session).
     from .runs import _ensure_analysis
+    called = analysis_name
     analysis_name = _ensure_analysis(state, paper_slug, analysis_name)
     server = get_server(state, server_alias)
     # The project's root on this server: its binding, else
@@ -564,6 +565,18 @@ def submit_remote_job(
     rc, _, err = ssh.run(server, f"mkdir -p {shlex.quote(remote_dir)}")
     if rc != 0:
         return {"error": f"failed to create remote dir: {(err or '').strip()}"}
+    # The folder here is named after the analysis as it is STORED. Where the
+    # caller's own spelling differs — the name it passed, the folder it is
+    # sending — say so beside the path, because the next path is typed by
+    # hand: a grep of `analysis/stageA-pretrain/…` on this server finds
+    # nothing, and nothing reads as "not finished yet" (feedback 0f8a11a98a38).
+    local_name = os.path.basename(os.path.normpath(local_dir)) if local_dir else None
+    if (spelled := _analyses.other_spellings(analysis_name, called, local_name)):
+        polite_warnings.append(
+            f"the folder on {server_alias} is {remote_dir} — the analysis is stored as "
+            f"{analysis_name!r}, and here it was spelled "
+            f"{' and '.join(repr(s) for s in spelled)}. A path on {server_alias} written "
+            "in that spelling does not exist.")
 
     # 3. rsync (only if local_dir is provided)
     if sync_files and local_dir:

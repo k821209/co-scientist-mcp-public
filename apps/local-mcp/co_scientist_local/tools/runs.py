@@ -606,6 +606,23 @@ def read_local_exitcode(workdir: str, run_key: str) -> int | None:
         return None
 
 
+def handed(state: State, slug: str, analysis: str, run_key: str, row: dict) -> dict:
+    """A run's row, as a tool is about to hand it to the session that asked
+    for it (`get_analysis_run`, `update_analysis_run`). Returned as it is.
+
+    If the run is over and is the caller's own, the caller has now been told,
+    and `run_notices` must not say it again. Only `wait_for_run` counted: a
+    session read three finished runs and wrote its findings on each at 01:17,
+    and "run … finished — pick the work back up" for them reached the model
+    at 07:06 (feedback 5eac21d1d14e, from that session's own log).
+
+    Its own only (`client_id`): nobody else has a notice coming, so a read of
+    someone else's run writes nothing."""
+    if row.get("finished_at") and row.get("client_id") == CLIENT_ID:
+        note_told(state, slug, analysis, run_key)     # writes only the first time
+    return row
+
+
 # What `exit_code: -2` means, in one place: the process is gone and NOTHING
 # recorded whether it worked. Said by `wait_for_run` and by `run_notices`,
 # because "finished" read as "succeeded" is the next mistake after "stopped"

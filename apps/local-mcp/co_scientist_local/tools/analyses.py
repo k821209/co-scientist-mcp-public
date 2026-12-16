@@ -89,7 +89,35 @@ def create_analysis(
         "updated_at": now,
     }
     state.backend.set_doc(path, doc)
+    given = name.strip()
+    if given != norm_name:
+        # Said, not stored. The name came back changed with nothing saying so,
+        # and the folder a job is given on a server is named after the STORED
+        # one: the author kept `stageA-pretrain` on the laptop, the server had
+        # `stagea-pretrain`, and every path typed by hand after that pointed
+        # at a folder that was not there (feedback 0f8a11a98a38).
+        return {**doc, "given_name": given, "note": renamed_note(given, norm_name)}
     return doc
+
+
+def renamed_note(given: str, stored: str) -> str:
+    return (f"stored as {stored!r}, not {given!r}: an analysis is kept under its name in "
+            "lower case, with hyphens for spaces and punctuation. Every tool takes either "
+            f"spelling. A folder made for it on a server is analysis/{stored} — name the "
+            "local folder the same, or the two paths differ and one written by hand in the "
+            "other spelling finds nothing.")
+
+
+def other_spellings(stored: str, *used: str | None) -> list[str]:
+    """Which of the names the caller used are this analysis's name in another
+    spelling — the ones that become `stored` and are not it. A name that is
+    something else altogether (a `local_dir` called `src`) is not one."""
+    out: list[str] = []
+    for name in used:
+        name = (name or "").strip()
+        if name and name != stored and slugify(name) == stored and name not in out:
+            out.append(name)
+    return out
 
 
 def resolve_analysis(state: State, slug: str, name: str) -> str:

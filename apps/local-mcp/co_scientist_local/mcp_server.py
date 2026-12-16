@@ -2521,7 +2521,14 @@ def build_mcp(state: State) -> FastMCP:
         the paper it belongs to, or `"_project"` for a project with no paper
         (a video or tooling project): a job still needs a run record there,
         and every run tool (record_analysis_run, launch_local_job,
-        submit_remote_job) takes the same `"_project"` slug."""
+        submit_remote_job) takes the same `"_project"` slug.
+
+        The name is kept in lower case with hyphens (`stageA-pretrain` is
+        stored as `stagea-pretrain`). When that changed what you gave, the
+        reply says so in `note`, with what you gave in `given_name`. Every
+        tool takes either spelling, but the folder `submit_remote_job` makes
+        on a server is `analysis/<stored name>` — give the local folder the
+        stored name, or the two paths differ in spelling."""
         return _analyses.create_analysis(state, slug, name=name, description=description)
 
     @mcp.tool()
@@ -3214,7 +3221,8 @@ def build_mcp(state: State) -> FastMCP:
 
     @mcp.tool()
     def get_analysis_run(slug: str, analysis: str, run_key: str) -> dict[str, Any]:
-        return _runs.get_analysis_run(state, slug, analysis, run_key)
+        return _runs.handed(state, slug, analysis, run_key,
+                            _runs.get_analysis_run(state, slug, analysis, run_key))
 
     @mcp.tool()
     def update_analysis_run(
@@ -3248,12 +3256,12 @@ def build_mcp(state: State) -> FastMCP:
         the repair for a back-filled run stamped at insert time, which reports
         every artifact older than the filing as stale. Same format and same
         refusals as record_analysis_run."""
-        return _runs.update_analysis_run(
+        return _runs.handed(state, slug, analysis, run_key, _runs.update_analysis_run(
             state, slug, analysis, run_key, params=params, notes=notes,
             started_at=started_at, finished_at=finished_at,
             log_path=log_path, workdir=workdir, exit_code=exit_code,
             pipeline=pipeline, pipeline_version=pipeline_version,
-        )
+        ))
 
     @mcp.tool()
     def compare_run_params(
