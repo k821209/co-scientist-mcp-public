@@ -1174,17 +1174,24 @@ def build_mcp(state: State) -> FastMCP:
 
     # ─── reference materials (project-level user-uploaded source files) ──────
     @mcp.tool()
-    def list_materials() -> list[dict[str, Any]]:
+    def list_materials(paper: str | None = None) -> list[dict[str, Any]]:
         """List the project's reference materials — source files the user
         uploaded in the dashboard for you to consult while working (PDFs to
         read, datasets to analyze, prior drafts, notes, images). Shared
-        across the whole project, not tied to one paper. Distinct from
-        `references` (cited works): a material is a FILE, a reference is a
-        CITATION. Each entry has {material_id, filename, content_type,
-        size_bytes, description}. Call at session start to see what the user
-        wants you to work from, then `get_material` to pull the file.
+        across the whole project. Distinct from `references` (cited works):
+        a material is a FILE, a reference is a CITATION. Each entry has
+        {material_id, filename, content_type, size_bytes, description,
+        papers}. Call at session start to see what the user wants you to
+        work from, then `get_material` to pull the file.
+
+        `papers` is the slugs of the papers a file is tagged as used in — the
+        `#paper` chips on the Materials tab; an untagged file has none.
+        `paper=<slug>` lists only the files tagged with that paper, which in a
+        project with several papers is the way to ask "what does this one
+        draw on?". A slug that is no paper of the project is an error, not an
+        empty list.
         """
-        return _materials.list_materials(state)
+        return _materials.list_materials(state, paper=paper)
 
     @mcp.tool()
     def get_material(
@@ -1212,11 +1219,19 @@ def build_mcp(state: State) -> FastMCP:
         ai_note: str | None = None,
         description: str | None = None,
         overwrite: bool = False,
+        papers: list[str] | None = None,
     ) -> dict[str, Any]:
         """Upload a local file as a project reference material, so it also
         appears in the dashboard's Materials tab. Use when YOU produce a
         source file the user should see. For files the user uploaded, use
         list_materials/get_material instead.
+
+        `papers`: the slug of each paper this file is for
+        (`papers=["rice-heat"]`) — it is shown as a `#paper` chip on the row
+        and is what `list_materials(paper=…)` filters by. Name it whenever the
+        file is added while working on a paper; leave it out for a file that
+        is the project's and no one paper's. A slug that is not a paper of
+        this project refuses the call, with the slugs there are.
 
         Re-uploading a file you already registered: `overwrite=True` replaces
         the file IN PLACE (same material_id — a published page's
@@ -1230,20 +1245,30 @@ def build_mcp(state: State) -> FastMCP:
         """
         return _materials.add_material(
             state, local_path=local_path, ai_note=ai_note, description=description,
-            overwrite=overwrite,
+            overwrite=overwrite, papers=papers,
         )
 
     @mcp.tool()
     def update_material(
         material_id: str, ai_note: str | None = None, local_path: str | None = None,
+        add_papers: list[str] | None = None, remove_papers: list[str] | None = None,
     ) -> dict[str, Any]:
         """Amend a material in place: `ai_note` sets/replaces YOUR metadata
         note (works on user-uploaded materials too — read them with
         list_materials, then annotate what each file is); `local_path`
         replaces the FILE, keeping the material_id and every reference to
-        it. The user's `user_note` is left alone."""
+        it. The user's `user_note` is left alone.
+
+        `add_papers` / `remove_papers` add and take off paper tags (slugs),
+        leaving the other tags — the user's among them — as they are. Tag a
+        material when it is USED in a paper: a figure or a table made from
+        it, text drawn from it, a draft the paper was imported from. Opening
+        a file to see what it is tags nothing — a tag on every file a session
+        looked at says nothing about any of them. Take a tag off only when
+        the paper no longer uses the file, or the user asks."""
         return _materials.update_material(
-            state, material_id, ai_note=ai_note, local_path=local_path)
+            state, material_id, ai_note=ai_note, local_path=local_path,
+            add_papers=add_papers, remove_papers=remove_papers)
 
     @mcp.tool()
     def delete_material(material_id: str) -> dict[str, Any]:

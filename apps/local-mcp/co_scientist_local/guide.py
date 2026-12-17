@@ -1149,6 +1149,18 @@ Once you've figured out what a file is, record it with
 `update_material(material_id, ai_note=…)` so it shows in the dashboard; never
 touch `user_note`.
 
+A material also says **which papers it is used in**: `papers`, a list of paper
+slugs, shown as `#paper` chips on the Materials tab, where the user filters by
+them and sets them too. When you put a material to use in a paper — a figure
+or a table made from it, text drawn from it, the draft a paper was imported
+from — tag it in the same step: `update_material(material_id,
+add_papers=[slug])`, or `add_material(..., papers=[slug])` for a file you add
+while working on a paper. A file you only opened to see what it is gets no
+tag. In a project with more than one paper, `list_materials(paper=slug)` is
+the list to start a paper's work from; an untagged file is not thereby
+unused — tags began on 2026-12-17 and older files carry them only where a
+record showed the use.
+
 ## Reporting a problem with THIS harness — `report_feedback`
 
 When something here is broken or missing — a tool, a skill, the dashboard, this

@@ -77,9 +77,60 @@ def log_added(state: State, doc: dict) -> None:
 
 
 def log_updated(state: State, doc: dict, changed: list[str]) -> None:
-    """`changed` names what is different: "file", "note"."""
+    """`changed` names what is different: "file", "note", "papers"."""
     log_timeline(state, event_type="material_updated", title=doc.get("filename"),
                  detail={"material_id": doc.get("material_id"), "changed": changed})
+
+
+# ── which papers a material is used in ───────────────────────────────────────
+# A material belongs to the project, so a project with several papers had one
+# flat list of files and no record of which were whose (user, 2026-12-17).
+# `papers` on the record is a list of the project's paper slugs: sorted, each
+# once. A tag says the file is USED in that paper — set by whoever puts it to
+# use, never by opening it.
+
+def _slugs(given) -> list[str]:
+    if given is None:
+        return []
+    if isinstance(given, str):      # one slug, not its letters
+        given = [given]
+    return sorted({str(s).strip() for s in given if str(s).strip()})
+
+
+def tags_of(doc: dict) -> list[str]:
+    """The papers a stored material is tagged with; none for a record from
+    before the field existed."""
+    return _slugs(doc.get("papers"))
+
+
+def _papers_of_project(state: State) -> list[str]:
+    return sorted(slug for slug, _ in state.backend.list_collection(
+        state.project_path("papers")))
+
+
+def _checked(state: State, given) -> list[str]:
+    """`given` as slugs, every one a paper of this project — or a refusal
+    that names the ones that are not and the ones there are."""
+    wanted = _slugs(given)
+    if not wanted:
+        return []
+    known = _papers_of_project(state)
+    unknown = [s for s in wanted if s not in known]
+    if unknown:
+        raise ValueError(
+            f"{', '.join(repr(s) for s in unknown)} "
+            f"{'is not a paper' if len(unknown) == 1 else 'are not papers'} of this "
+            "project, so nothing was changed. A material is tagged with a paper's "
+            "slug; this project's are: "
+            + (", ".join(known) if known else "none — it has no paper yet") + ".")
+    return wanted
+
+
+def tag_papers(state: State, material_id: str, *, add=None, remove=None) -> list[str]:
+    """Add and take off paper tags on one material; returns the tags it has
+    afterwards. Only `papers` is written, and only when it changes — the
+    file's own date stays the date of the file."""
+    return update_material(state, material_id, add_papers=add, remove_papers=remove)["papers"]
 
 
 def add_material(
@@ -89,6 +140,7 @@ def add_material(
     ai_note: str | None = None,
     description: str | None = None,
     overwrite: bool = False,
+    papers=None,
 ) -> dict:
     """Upload a local file as a project reference material.
 
@@ -99,6 +151,10 @@ def add_material(
         how it's relevant). Set it here or later with `update_material`.
     `description` is a legacy alias for `ai_note`.
 
+    `papers`: the slugs of the papers this file is used in. Each has to be a
+    paper of this project; a slug that is not refuses the call before anything
+    is stored.
+
     `overwrite=True`: if a material with this filename already exists, replace
     its FILE in place — same `material_id`, so a published page's
     `source_material_id` and any other reference keep pointing at it, and the
@@ -108,6 +164,7 @@ def add_material(
     p = pathlib.Path(local_path)
     if not p.is_file():
         raise FileNotFoundError(f"material file not found: {local_path}")
+    tags = _checked(state, papers)   # before anything is stored
 
     if overwrite:
         same = [m for m in list_materials(state) if m.get("filename") == _nfc(p.name)]
@@ -117,7 +174,8 @@ def add_material(
                 "update_material(material_id, local_path=...)")
         if same:
             return update_material(state, same[0]["material_id"], local_path=local_path,
-                                   ai_note=ai_note if ai_note is not None else description)
+                                   ai_note=ai_note if ai_note is not None else description,
+                                   add_papers=tags)
 
     data = p.read_bytes()
     material_id = new_id()
@@ -138,6 +196,7 @@ def add_material(
         "description": note,   # legacy field (mirrors ai_note for old readers)
         "ai_note": note,       # agent-authored metadata
         "user_note": None,     # user-authored; never set by the agent
+        "papers": tags,        # the papers it is used in, by slug
         "uploaded_by": "agent",
         "created_at": now,
         "updated_at": now,
@@ -150,19 +209,30 @@ def add_material(
 def update_material(
     state: State, material_id: str, *,
     ai_note: str | None = None, local_path: str | None = None,
+    add_papers=None, remove_papers=None,
 ) -> dict:
     """Amend a material in place. `ai_note` sets/replaces the agent's metadata
     note; `local_path` replaces the FILE (new bytes, size, content type and
-    filename — the `material_id` and every reference to it stay). The user's
-    `user_note` is never read or modified here, so the agent can't clobber
-    what the user wrote. Returns the updated doc."""
-    if ai_note is None and local_path is None:
-        raise ValueError("give ai_note= and/or local_path=")
+    filename — the `material_id` and every reference to it stay);
+    `add_papers` / `remove_papers` add and take off paper tags, leaving the
+    other tags as they are. The user's `user_note` is never read or modified
+    here, so the agent can't clobber what the user wrote. Returns the updated
+    doc."""
+    adding, removing = _slugs(add_papers), _slugs(remove_papers)
+    if ai_note is None and local_path is None and not adding and not removing:
+        raise ValueError(
+            "give ai_note=, local_path=, add_papers= and/or remove_papers=")
     path = _material_path(state, material_id)
     existing = state.backend.get_doc(path)
     if existing is None:
         raise NotFound(f"material {material_id!r} not found")
-    fields: dict = {"updated_at": now_iso()}
+    # A tag that is added has to be a paper; one that is taken off need not be
+    # — the paper may be gone, which is a reason to take it off.
+    _checked(state, adding)
+    had = tags_of(existing)
+    tags = sorted((set(had) | set(adding)) - set(removing))
+
+    fields: dict = {}
     if ai_note is not None:
         fields["ai_note"] = ai_note
         fields["description"] = ai_note
@@ -184,23 +254,45 @@ def update_material(
             "size_bytes": len(data),
             "blob_path": blob_path,
         })
+    if fields:
+        # The date is the file's and the note's. A tag is a label on the row:
+        # it does not make yesterday's file read "updated today".
+        fields["updated_at"] = now_iso()
+    if tags != had:
+        fields["papers"] = tags
+    if not fields:      # every tag asked for was already there, or already off
+        return {**existing, "papers": had}
     state.backend.update_doc(path, fields)
-    after = {**existing, **fields}
+    after = {**existing, **fields, "papers": tags}
     log_updated(state, {**after, "material_id": material_id},
-                [what for what, given in (("file", local_path), ("note", ai_note))
+                [what for what, given in (("file", local_path), ("note", ai_note),
+                                          ("papers", True if tags != had else None))
                  if given is not None])
     return after
 
 
-def list_materials(state: State) -> list[dict]:
-    """List the project's reference materials, newest first.
+def list_materials(state: State, *, paper: str | None = None) -> list[dict]:
+    """List the project's reference materials, newest first — all of them, or
+    with `paper=<slug>` the ones tagged as used in that paper. Each carries
+    `papers`, the slugs it is tagged with (none for an untagged file).
 
     A `*.graph.json` entry is a node-edge-node graph, not a file to download:
     read it with `read_graph` to get nodes and edges as data. Those appear in
     the dashboard's Discussion tab rather than in Materials, though they are
     stored here."""
+    if paper is not None:
+        paper = str(paper).strip()
+        if paper not in _papers_of_project(state):
+            # Not an empty list: "nothing is tagged with it" and "there is no
+            # such paper" call for different next steps.
+            known = _papers_of_project(state)
+            raise NotFound(
+                f"paper {paper!r} not found in this project; its papers are: "
+                + (", ".join(known) if known else "none") + ".")
     pairs = state.backend.list_collection(_materials_collection(state))
-    mats = [data for _, data in pairs]
+    mats = [{**data, "papers": tags_of(data)} for _, data in pairs]
+    if paper is not None:
+        mats = [m for m in mats if paper in m["papers"]]
     mats.sort(key=lambda m: m.get("created_at", ""), reverse=True)
     return mats
 
