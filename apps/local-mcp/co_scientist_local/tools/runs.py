@@ -517,6 +517,11 @@ def launch_local_job(
     params: dict | None = None,
     pipeline: str | None = None,
     pipeline_version: str | None = None,
+    # The registered datasets this run reads — the same snapshot
+    # record_analysis_run takes. The remote launch took it and this one did
+    # not: 778 of the account's 1,284 runs since 2026-11-15 were local, so
+    # most runs had no way to say which bytes they read (counted 2026-12-17).
+    datasets: list[str] | None = None,
 ) -> dict:
     """Spawn `command` on the user's laptop, detached, log streamed to file.
 
@@ -588,6 +593,7 @@ def launch_local_job(
         run_key=run_key,
         params=params,
         notes=masked,
+        datasets=datasets,
         pipeline=made_by.get("pipeline"),
         pipeline_version=made_by.get("pipeline_version"),
     )

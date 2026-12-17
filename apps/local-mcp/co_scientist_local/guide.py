@@ -10,7 +10,7 @@ only) and refers the agent here on every session start.
 """
 from __future__ import annotations
 
-GUIDE_VERSION = "2026-12-15"
+GUIDE_VERSION = "2026-12-17"
 
 
 def installed_skills_block(inv: dict | None) -> str:
@@ -1214,6 +1214,13 @@ WHAT belongs here: the user's writing preferences, decisions taken and
 why, approaches tried and rejected, domain gotchas, target-journal
 history — knowledge NOT recoverable from the papers / sections /
 reviews / figures themselves.
+
+**A later session relies on a note without checking it again.** So a note
+carries what it rests on: measured here (and how), what the user said (and
+when), read in a file or a tool's reply, or your own inference — and an
+inference is written as one. "The cause was X" and "X reproduces the
+symptom; the incident's own log was not read" are two different notes: only
+the second tells whoever reads it next what is left to check.
 
 ### The SUBMITTED BASELINE (it has a structured home now)
 

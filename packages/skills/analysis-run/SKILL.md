@@ -58,6 +58,7 @@ run = mcp__scivo__launch_local_job(
   env_name="<conda_env>",           # optional — conda env to activate
   conda_root="~/miniconda3",        # optional — required with env_name
   params={"model": "...", "lr": 5e-4, "seed": 1, "split": "val"},
+  datasets=["<registered name>"],   # the registered datasets it reads, if any
 )
 ```
 
@@ -89,6 +90,7 @@ mcp__scivo__submit_remote_job(
   env_name="<conda_env>",           # optional
   local_dir="analysis/<group>",     # rsync'd to the server before launch
   params={...},                     # same dict as for the local path
+  datasets=["<registered name>"],   # as for the local path
 )
 ```
 

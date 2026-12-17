@@ -285,6 +285,8 @@ def build_mcp(state: State) -> FastMCP:
         Use for knowledge NOT recoverable from papers/reviews/figures —
         e.g. a user writing preference, a decision and its reason, an
         approach that was tried and rejected, a domain gotcha.
+        Say in the note what it rests on (the guide's Project memory section
+        says why).
         Safe beside other sessions and the dashboard: nothing already there
         is touched, and it needs no read first.
         """
@@ -2092,7 +2094,17 @@ def build_mcp(state: State) -> FastMCP:
         duplicates the body, and the two copies drift apart under revision.
         `caption` = the 'Table N.' sentence plus what is depicted; `legend` =
         column definitions and footnotes. lint_legends flags a caption that
-        has grown into a mini-Results."""
+        has grown into a mini-Results.
+
+        Example — three rows, one per run, meant to differ in k-mer length
+        only (`varies` is a key of those runs' `params`):
+
+            add_table(slug="rice-genome-size", table_number=2,
+                title="Genome size estimate by k-mer length",
+                content="| k | genome size (Mb) | heterozygosity (%) |\n|---|---|---|\n| 17 | 512.4 | 0.84 |\n| 21 | 518.9 | 0.81 |\n| 25 | 521.3 | 0.80 |",
+                source_analysis="kmer-profile",
+                source_runs=["run_20261201_091502_118334", "run_20261201_101731_552907", "run_20261201_112240_903611"],
+                varies=["k"])"""
         return _tables.add_table(
             state, slug, table_number=table_number, title=title,
             content=content, caption=caption, source_analysis=source_analysis,
@@ -3195,6 +3207,14 @@ def build_mcp(state: State) -> FastMCP:
         newest version. The row then says which version made the result, and
         the pipeline says this project runs it. An unregistered name is refused.
 
+        `datasets`: the names of the registered datasets this run READ
+        (`list_datasets`). The run keeps each one's path, size and mtime as
+        they are now, so "which file was this?" is answered by the run alone —
+        `link_dataset` ties a dataset to an analysis, and two runs of one
+        analysis can read different files. A name that is not registered is
+        kept with an error, not dropped. Leave it out when the run read no
+        registered dataset.
+
         A local run (`host="local"`) records THIS machine's name as `hostname`
         automatically — "local" alone does not say which laptop or workstation,
         and a reaper on another machine must not judge its PID. Pass `hostname`
@@ -3710,16 +3730,28 @@ def build_mcp(state: State) -> FastMCP:
         params: dict[str, Any] | None = None,
         pipeline: str | None = None,
         pipeline_version: str | None = None,
+        datasets: list[str] | None = None,
     ) -> dict[str, Any]:
         """Spawn a long-running local job (detached). Returns run row with pid + log_path.
         `params`: the arguments that define the run, as a dict — see
         record_analysis_run. `slug` may be `"_project"` for a paper-less project.
         `pipeline` / `pipeline_version`: the registered pipeline this run is
-        made by — checked before anything is started; see record_analysis_run."""
+        made by — checked before anything is started; see record_analysis_run.
+        `datasets`: the registered datasets this run reads, by name — see
+        record_analysis_run.
+
+        Example — a local run that reads a registered dataset:
+
+            launch_local_job(slug="rice-drought", analysis="de-genes",
+                command="Rscript deseq.R --fdr 0.05",
+                workdir="/home/me/rice-drought/analysis/de-genes",
+                params={"fdr": 0.05, "design": "~ batch + treatment"},
+                datasets=["rice-tpm-matrix"])"""
         return _runs.launch_local_job(
             state, slug, analysis, command=command, workdir=workdir,
             env_name=env_name, conda_root=conda_root, params=params,
             pipeline=pipeline, pipeline_version=pipeline_version,
+            datasets=datasets,
         )
 
     @mcp.tool()
@@ -3784,6 +3816,17 @@ def build_mcp(state: State) -> FastMCP:
         the run, as a dict — see record_analysis_run. `pipeline` /
         `pipeline_version`: the registered pipeline this run is made by —
         checked before the server is touched; see record_analysis_run.
+        `datasets`: the registered datasets this run reads, by name — see
+        record_analysis_run.
+
+        Example — a run that reads a registered dataset and is made by a
+        registered pipeline:
+
+            submit_remote_job(slug="rice-drought", analysis="quant",
+                server_alias="hpc1", command="bash quant.sh --threads 16",
+                env_name="rnaseq",
+                params={"aligner": "salmon", "index": "IRGSP-1.0", "threads": 16},
+                datasets=["rice-fastq-2024"], pipeline="bulk-rnaseq-tpm")
 
         `env_name`: a registered env of that server, entered by its type —
         conda `conda activate`, venv `. <env_path>/bin/activate`, module
