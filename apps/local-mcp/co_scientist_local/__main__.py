@@ -222,6 +222,17 @@ def build_api_key_state(api_key: str) -> State:
         DEFAULT_EXCHANGE_URL_TEMPLATE.format(project_id=fb_project),
     )
 
+    # An address given in the environment is the operator's own word about
+    # where this install's functions live. The function that signs requests
+    # (bearer.py) otherwise sends a credential only to the service's hosts.
+    from . import bearer
+    for name in ("CO_SCIENTIST_EXCHANGE_URL", "CO_SCIENTIST_GENERATE_IMAGE_URL"):
+        if os.environ.get(name):
+            try:
+                bearer.trust_endpoint(os.environ[name])
+            except ValueError as why:
+                raise ValueError(f"{name} cannot be used: {why}") from None
+
     # 1. Exchange API key for custom token + project/owner ids
     exch = exchange_api_key(api_key=api_key, exchange_url=exchange_url)
     project_id = exch["projectId"]

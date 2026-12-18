@@ -31,6 +31,7 @@ import json
 import urllib.error
 import urllib.request
 
+from .. import bearer as _bearer
 from ..backends.base import NotFound
 from ..state import State
 
@@ -107,7 +108,7 @@ def _share_identity(state: State, pid: str, slug: str, share_id: str) -> str:
     status, body = _auth._http_post_json(
         EXCHANGE_URL_TEMPLATE.format(project_id=fb_project),
         {"pid": pid, "slug": slug, "shareId": share_id},
-        {"Authorization": f"Bearer {state.get_id_token()}"},
+        bearer=state.get_id_token(),
     )
     if status != 200 or not body.get("customToken"):
         raise RuntimeError(
@@ -119,7 +120,7 @@ def _share_identity(state: State, pid: str, slug: str, share_id: str) -> str:
 
 
 def _get(url: str, token: str) -> dict:
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    req = _bearer.request(url, token=token)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read())

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import Callable, Protocol
 
+from . import bearer
+
 
 class QuotaExceeded(Exception):
     """Raised when the Cloud Function returns 429 (monthly image quota hit)."""
@@ -69,9 +71,9 @@ def _openai_images_edit(*, api_key: str, prompt: str, image: bytes,
     files = {"image": ("image.png", image, "image/png"),
              "mask": ("mask.png", mask, "image/png") if mask else None}
     body, ctype = _multipart_body(fields, {k: v for k, v in files.items() if v})
-    req = urllib.request.Request(
-        "https://api.openai.com/v1/images/edits", data=body,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": ctype})
+    req = bearer.request(
+        "https://api.openai.com/v1/images/edits", token=api_key, data=body,
+        headers={"Content-Type": ctype})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         payload = _json.loads(resp.read())
     item = (payload.get("data") or [{}])[0]
@@ -215,13 +217,11 @@ class LocalOpenAIImageGenerator:
         if quality:
             payload["quality"] = quality
         body = _json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
+        req = bearer.request(
             self.URL,
+            token=self._api_key,
             data=body,
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-            },
+            headers={"Content-Type": "application/json"},
         )
         try:
             with urllib.request.urlopen(req, timeout=120) as resp:
@@ -292,13 +292,11 @@ class CloudFunctionImageGenerator:
         if quality:
             payload["quality"] = quality
 
-        req = urllib.request.Request(
+        req = bearer.request(
             self._url,
+            token=token,
             data=_json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
-            },
+            headers={"Content-Type": "application/json"},
         )
         try:
             # Match the Cloud Function's 300s ceiling — image gen is slow.
@@ -336,10 +334,9 @@ class CloudFunctionImageGenerator:
             payload["model"] = model
         if quality:
             payload["quality"] = quality
-        req = urllib.request.Request(
-            self._url, data=_json.dumps(payload).encode("utf-8"),
-            headers={"Authorization": f"Bearer {token}",
-                     "Content-Type": "application/json"})
+        req = bearer.request(
+            self._url, token=token, data=_json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=310) as resp:
                 return resp.read()

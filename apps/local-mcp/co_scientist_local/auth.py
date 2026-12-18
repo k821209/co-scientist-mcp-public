@@ -35,6 +35,8 @@ import urllib.error
 import urllib.request
 from typing import Callable, Protocol
 
+from . import bearer as _bearer
+
 
 def _log(msg: str) -> None:
     """Surface auth events to stderr so a silent refresh failure is
@@ -58,12 +60,19 @@ class ExchangeKeyError(Exception):
         self.status = status
 
 
-def _http_post_json(url: str, body: dict, headers: dict | None = None) -> tuple[int, dict]:
+def _http_post_json(url: str, body: dict, headers: dict | None = None, *,
+                    bearer: str | None = None) -> tuple[int, dict]:
+    """POST `body` as JSON. `bearer` signs the request — through `bearer.py`,
+    which is the only place a credential header is written and which refuses
+    an address that is not one of ours."""
     data = json.dumps(body).encode("utf-8")
     hdrs = {"Content-Type": "application/json"}
     if headers:
         hdrs.update(headers)
-    req = urllib.request.Request(url, data=data, headers=hdrs)
+    if bearer:
+        req = _bearer.request(url, token=bearer, data=data, headers=hdrs)
+    else:
+        req = urllib.request.Request(url, data=data, headers=hdrs)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.status, json.loads(resp.read())
@@ -81,13 +90,18 @@ def exchange_api_key(
     exchange_url: str,
     poster: Callable[[str, dict, dict | None], tuple[int, dict]] | None = None,
 ) -> dict:
-    """POST to /exchange_key. Returns {customToken, projectId, ownerUid}."""
+    """POST to /exchange_key. Returns {customToken, projectId, ownerUid}.
+
+    `poster` stands in for the network in a test; it is handed the address and
+    the body and no credential."""
     if not api_key:
         raise ValueError("api_key is required")
     if not exchange_url:
         raise ValueError("exchange_url is required")
-    post = poster or _http_post_json
-    status, body = post(exchange_url, {}, {"Authorization": f"Bearer {api_key}"})
+    if poster is not None:
+        status, body = poster(exchange_url, {}, None)
+    else:
+        status, body = _http_post_json(exchange_url, {}, bearer=api_key)
     if status != 200:
         msg = body.get("error") or f"http {status}"
         raise ExchangeKeyError(msg, status=status)

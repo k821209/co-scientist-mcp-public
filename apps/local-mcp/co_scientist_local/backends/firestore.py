@@ -28,6 +28,7 @@ import urllib.parse
 import urllib.request
 from typing import Callable
 
+from .. import bearer
 from .base import Backend, NotFound
 
 
@@ -97,12 +98,9 @@ class _FirebaseStorageBlob:
             f"https://firebasestorage.googleapis.com/v0/b/{self._bucket}/o"
             f"?name={encoded}&uploadType=media"
         )
-        req = urllib.request.Request(
-            url, data=content, method="POST",
-            headers={
-                "Authorization": f"Bearer {self._token()}",
-                "Content-Type": content_type,
-            },
+        req = bearer.request(
+            url, token=self._token(), data=content, method="POST",
+            headers={"Content-Type": content_type},
         )
         try:
             urllib.request.urlopen(req, timeout=60).read()
@@ -125,10 +123,9 @@ class _FirebaseStorageBlob:
         )
         size = os.path.getsize(filename)
         with open(filename, "rb") as handle:
-            req = urllib.request.Request(
-                url, data=handle, method="POST",
+            req = bearer.request(
+                url, token=self._token(), data=handle, method="POST",
                 headers={
-                    "Authorization": f"Bearer {self._token()}",
                     "Content-Type": content_type,
                     "Content-Length": str(size),
                 },
@@ -145,12 +142,12 @@ class _FirebaseStorageBlob:
         upload id and not the token, and is all a client needs to write this
         one object (measured 2026-12-14)."""
         encoded = urllib.parse.quote(self._path, safe="")
-        req = urllib.request.Request(
+        req = bearer.request(
             f"https://firebasestorage.googleapis.com/v0/b/{self._bucket}/o?name={encoded}",
+            token=self._token(),
             data=json.dumps({"name": self._path, "contentType": content_type}).encode(),
             method="POST",
             headers={
-                "Authorization": f"Bearer {self._token()}",
                 "Content-Type": "application/json",
                 "X-Goog-Upload-Protocol": "resumable",
                 "X-Goog-Upload-Command": "start",
@@ -172,9 +169,8 @@ class _FirebaseStorageBlob:
     def info(self) -> dict | None:
         """The store's own size and MD5 of this object, or None if there is
         no object. The MD5 is None when the store reports none."""
-        req = urllib.request.Request(
-            self._object_url(), method="GET",
-            headers={"Authorization": f"Bearer {self._token()}"})
+        req = bearer.request(
+            self._object_url(), token=self._token(), method="GET")
         try:
             with urllib.request.urlopen(req, timeout=60) as reply:
                 meta = json.loads(reply.read())
@@ -191,10 +187,8 @@ class _FirebaseStorageBlob:
         return {"size": int(meta["size"]), "md5": md5 if md5 and len(md5) == 32 else None}
 
     def exists(self) -> bool:
-        req = urllib.request.Request(
-            self._object_url(), method="GET",
-            headers={"Authorization": f"Bearer {self._token()}"},
-        )
+        req = bearer.request(
+            self._object_url(), token=self._token(), method="GET")
         try:
             urllib.request.urlopen(req, timeout=30).read()
             return True
@@ -205,18 +199,13 @@ class _FirebaseStorageBlob:
 
     def download_as_bytes(self) -> bytes:
         url = self._object_url() + "?alt=media"
-        req = urllib.request.Request(
-            url, method="GET",
-            headers={"Authorization": f"Bearer {self._token()}"},
-        )
+        req = bearer.request(url, token=self._token(), method="GET")
         with urllib.request.urlopen(req, timeout=60) as resp:
             return resp.read()
 
     def delete(self) -> None:
-        req = urllib.request.Request(
-            self._object_url(), method="DELETE",
-            headers={"Authorization": f"Bearer {self._token()}"},
-        )
+        req = bearer.request(
+            self._object_url(), token=self._token(), method="DELETE")
         try:
             urllib.request.urlopen(req, timeout=30).read()
         except urllib.error.HTTPError as e:

@@ -25,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .. import bearer
 from ..state import State
 from ..util import now_iso
 from . import videos as _videos
@@ -303,11 +304,10 @@ def _resumable_upload(access_token: str, path: pathlib.Path, meta: dict) -> str:
     """Start a resumable session and PUT the file; return the new video id."""
     body = json.dumps(meta).encode()
     size = path.stat().st_size
-    init = urllib.request.Request(
+    init = bearer.request(
         f"{_UPLOAD_URL}?uploadType=resumable&part=snippet,status",
-        data=body, method="POST",
+        token=access_token, data=body, method="POST",
         headers={
-            "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json; charset=UTF-8",
             "X-Upload-Content-Type": "video/*",
             "X-Upload-Content-Length": str(size),
@@ -633,11 +633,10 @@ def _set_thumbnail(access_token: str, yt_id: str, path: pathlib.Path) -> dict:
         raise ValueError(
             f"thumbnail is {len(data) / 1e6:.1f}MB — YouTube's limit is 2MB; "
             f"re-encode smaller (e.g. JPEG quality 85)")
-    req = urllib.request.Request(
+    req = bearer.request(
         f"{_THUMBNAIL_URL}?videoId={urllib.parse.quote(yt_id)}",
-        data=data, method="POST",
-        headers={"Authorization": f"Bearer {access_token}",
-                 "Content-Type": ctype, "Content-Length": str(len(data))})
+        token=access_token, data=data, method="POST",
+        headers={"Content-Type": ctype, "Content-Length": str(len(data))})
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
             out = json.loads(r.read().decode())
@@ -742,10 +741,10 @@ def youtube_status(state: State, video_id: str) -> dict:
 
 def _channels_mine(access_token: str) -> list[dict]:
     """channels.list?mine=true — the target channel(s) for this token."""
-    req = urllib.request.Request(
+    req = bearer.request(
         "https://www.googleapis.com/youtube/v3/channels"
         "?part=snippet,status,contentDetails&mine=true",
-        headers={"Authorization": f"Bearer {access_token}"},
+        token=access_token,
     )
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode()).get("items", []) or []
@@ -761,10 +760,11 @@ def _api_json(access_token: str, url: str, *, method: str = "GET",
     same OAuth token as upload — the connected scope already covers .../youtube
     (playlists + playlistItems), so no re-consent is needed."""
     data = json.dumps(body).encode() if body is not None else None
-    headers = {"Authorization": f"Bearer {access_token}"}
+    headers = {}
     if data is not None:
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    req = bearer.request(url, token=access_token, data=data, method=method,
+                         headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.loads(r.read().decode())
