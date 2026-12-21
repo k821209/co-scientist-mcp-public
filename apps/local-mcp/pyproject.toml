@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "co-scientist-local"
-version = "0.1.20261221.post1"
+version = "0.1.20261222"
 description = "Local MCP server for co-scientist-cloud (Claude Code <-> Firestore)"
 requires-python = ">=3.11"
 dependencies = [
@@ -53,6 +53,9 @@ test = [
 
 [project.scripts]
 co-scientist-local = "co_scientist_local.__main__:main"
+# `scivo update` where no harness is installed: linked onto the PATH as `scivo`
+# by the installer and at server start (co_scientist_local/command.py).
+scivo-update = "co_scientist_local.command:run"
 
 [tool.setuptools.packages.find]
 where = ["."]

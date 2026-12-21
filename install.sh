@@ -152,6 +152,21 @@ if [ "$HOST" = harness ]; then
   esac
 fi
 
+# ── `scivo update`, for an install with no harness ───────────────────────────
+# The harness's `scivo` already has `update`. Every other install had only
+# `$VENV/bin/python -m co_scientist_local update`, which nobody types from
+# memory, so the package's own small command is linked as `scivo` where that
+# name is free. Guarded on the file being there: a published build from before
+# it existed simply gets no link. Never over a `scivo` that is not this one —
+# the harness's, or anything else a person put on their PATH.
+if [ "$HOST" != harness ] && [ -x "$VENV/bin/scivo-update" ] && [ ! -e "$VENV/bin/scivo" ]; then
+  if [ ! -e "$BIN/scivo" ]; then
+    mkdir -p "$BIN"
+    # `-e` is false for a link that points nowhere: that one is replaced.
+    ln -sf "$VENV/bin/scivo-update" "$BIN/scivo" 2>/dev/null || true
+  fi
+fi
+
 # ── the key, asked for rather than left in history ───────────────────────────
 # A project key is `csk_` + 48 hex characters. Checked BEFORE anything is
 # written, because with echo off a key is pasted blind: one real run typed a
@@ -247,7 +262,15 @@ say "Scivo is installed for: $HOST"
 # package ended a real install in an ImportError, because the published build
 # did not have it yet. Nothing below may depend on code newer than the oldest
 # published build this script might install.
-say "update:   $VENV/bin/python -m co_scientist_local update"
+if [ -x "$BIN/scivo" ]; then
+  say "update:   scivo update        (in this directory; or the line you just ran, again)"
+  case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *) say "          $BIN is not on PATH — add it, or run $BIN/scivo update" ;;
+  esac
+else
+  say "update:   $VENV/bin/python -m co_scientist_local update"
+fi
 # What to run next comes from the host table, not from this script.
 "$VENV/bin/python" - "$HOST" <<'PYEOF'
 import sys

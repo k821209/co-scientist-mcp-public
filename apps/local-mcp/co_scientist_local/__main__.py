@@ -413,6 +413,9 @@ def main() -> None:
     # cwd is the project dir). Takes effect on the next Claude Code launch.
     from .skills_install import install_skills_quietly
     install_skills_quietly()
+    # `scivo update` for an install made before that command existed.
+    from .command import ensure_link_quietly
+    ensure_link_quietly()
     # The ssh guard reads ~/.co-scientist/cache/servers.json; this is the write
     # the hook, the Pi extension and the docs always said happened here.
     # Off the path to the first answer: it reads the registry (0.8 s).

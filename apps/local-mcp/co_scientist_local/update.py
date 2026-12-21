@@ -190,11 +190,11 @@ def relink_commands(interpreter: str, root: pathlib.Path, hosts: list[str]) -> l
     return out
 
 
-def cli(argv: list[str]) -> int:
+def cli(argv: list[str], prog: str = "python -m co_scientist_local update") -> int:
     import argparse
 
     p = argparse.ArgumentParser(
-        prog="python -m co_scientist_local update",
+        prog=prog,
         description="update the Scivo MCP this project runs, and re-link its skills")
     p.add_argument("--dir", default=".", help="the project directory (default: cwd)")
     p.add_argument("--python", help="the interpreter to update "
@@ -211,6 +211,9 @@ def cli(argv: list[str]) -> int:
         # Falling back silently to sys.executable is how an update lands in the
         # wrong environment, so say which one is being used and why.
         interpreter, source = sys.executable, "no host config here; this interpreter"
+        no_project = True
+    else:
+        no_project = False
     print(f"interpreter  {interpreter}\n             ({source})")
 
     info = probe(interpreter)
@@ -253,6 +256,20 @@ def cli(argv: list[str]) -> int:
         print(f"\nnow          {after.get('version')}"
               + (f" sha {after['git_sha'][:8]}" if after.get("git_sha") else "")
               + ("  (already current)" if same else "  (updated)"))
+    if no_project and not args.no_skills:
+        # The package is one per machine; the skills are per project folder.
+        print("\nNo Scivo project in this folder, so no skills were refreshed here. "
+              "In a project\nfolder they are refreshed when its next session starts, "
+              "or by running this there.")
+    # The two words for next time. Made here as well as by the installer and at
+    # server start, so whichever of the three a person meets first leaves it.
+    from . import command
+    link = command.ensure_link()
+    if link["state"] in ("made", "there"):
+        print(f"\nnext time    scivo update"
+              + ("" if link["on_path"] else
+                 f"\n             ({pathlib.Path(link['link']).parent} is not on your PATH: "
+                 f"add it, or run {link['link']} update)"))
     # Said on every path, including "already current": the files on disk are
     # what the version check reads, and a live session is still running what it
     # imported at startup.

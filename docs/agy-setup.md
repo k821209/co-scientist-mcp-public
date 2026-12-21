@@ -78,8 +78,17 @@ this project's. Inside agy, `/mcp` shows whether `scivo` is connected and
 
 ## Updating
 
-The install line again, or `~/.scivo/bin/python -m co_scientist_local update`
-in the project folder. Restart agy afterwards.
+In the project folder:
+
+```bash
+scivo update
+```
+
+Then restart agy. An install made before 22 December 2026 does not have that
+command yet: run the install line again, or
+`~/.scivo/bin/python -m co_scientist_local update`, once — the command is
+there from then on. (With the scivo harness installed, `scivo update` is the
+harness's own and does the same for the MCP.)
 
 ## Without installing anything
 
