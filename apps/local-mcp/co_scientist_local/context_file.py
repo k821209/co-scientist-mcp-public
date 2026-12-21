@@ -80,11 +80,36 @@ HOST_NOTES: dict[str, tuple[str, str]] = {
     "agy": ("call_mcp_tool", """**Under Antigravity CLI (`agy`), every tool here is called through `call_mcp_tool`.**
 agy does not list this server's tools by name. `mcp__scivo__<tool>(…)` — in
 this file, in the guide and in the skills — means
+`call_mcp_tool(ServerName="scivo", ToolName="<tool>", Arguments={…})`. agy
+starts the server itself from `.agents/mcp_config.json`: do not start
+`python -m co_scientist_local` yourself, and do not take `agy mcp list` as
+the answer — it shows the global config only, not this folder's.
+On the first turn after agy starts, the server may still be starting (a few
+seconds) and `call_mcp_tool` may not be in your tool list yet. That is not a
+broken connection: do not read logs, the package or `.agents/` to find out
+why. Say that Scivo's tools are still loading, and make these calls on the
+next turn.
+"""),
+}
+# What the note said before, word for word. A file that carries one of these
+# carries OUR paragraph, so it is brought up to date; a paragraph a person
+# wrote about the same thing is not one of these and is left alone.
+#
+# The first agy note said "the server is already connected". On the first turn
+# after agy starts that is not yet true — agy sends the turn while the server
+# is still starting (2.8 s in the session that timed it, agy 1.6.1,
+# 2026-12-22) and freezes that turn's tools — so the model, finding no
+# `call_mcp_tool`, went through the package and the logs to find the fault
+# (feedback a91b70ce5e8b, the follow-up).
+EARLIER_HOST_NOTES: dict[str, tuple[str, ...]] = {
+    "agy": ("""**Under Antigravity CLI (`agy`), every tool here is called through `call_mcp_tool`.**
+agy does not list this server's tools by name. `mcp__scivo__<tool>(…)` — in
+this file, in the guide and in the skills — means
 `call_mcp_tool(ServerName="scivo", ToolName="<tool>", Arguments={…})`. The
 server is already connected from `.agents/mcp_config.json`: do not start
 `python -m co_scientist_local` yourself, and do not take `agy mcp list` as
 the answer — it shows the global config only, not this folder's.
-"""),
+""",),
 }
 _START_HEADING = "## On session start (every session)"
 
@@ -100,9 +125,10 @@ def add_host_note(root: pathlib.Path | str, host_id: str | None) -> bool:
 
     Only into a file that tells the model to call this server's tools
     (`mcp__scivo__`) and does not carry the note yet: that file is giving an
-    instruction the host cannot follow as written. Nothing else in it is
-    touched, and no file is created — a project with no context file has no
-    instruction to correct.
+    instruction the host cannot follow as written. A file carrying the note as
+    an earlier build worded it (`EARLIER_HOST_NOTES`) has that paragraph
+    replaced. Nothing else in it is touched, and no file is created — a
+    project with no context file has no instruction to correct.
     """
     note = HOST_NOTES.get(host_id or "")
     if not note:
@@ -116,7 +142,17 @@ def add_host_note(root: pathlib.Path | str, host_id: str | None) -> bool:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        if CURRENT_PREFIX not in text or marker in text:
+        if CURRENT_PREFIX not in text:
+            continue
+        earlier = next((old for old in EARLIER_HOST_NOTES.get(host_id or "", ()) if old in text), None)
+        if earlier is not None:
+            # Our own paragraph, as an earlier build wrote it: replaced where it stands.
+            try:
+                path.write_text(text.replace(earlier, body), encoding="utf-8")
+            except OSError:
+                continue
+            return True
+        if marker in text:
             continue
         if _START_HEADING in text:
             head, _, tail = text.partition(_START_HEADING)

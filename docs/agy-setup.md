@@ -4,12 +4,13 @@ Antigravity CLI is wired into a project folder the same way Claude Code and
 Codex are: the Scivo MCP runs on your computer, started by agy, with every
 tool and the skills.
 
-**Seen in one live session so far** (agy 1.6.1, 2026-12-21): the server
-connected from the workspace file and its tools answered. Two things were
-wrong in that session and are changed since — the skills were not listed while
-they were links (they are copied now), and `AGENTS.md` did not say how agy
-calls a tool (it does now). Whether agy lists the copied skills has not been
-seen yet. The rest was read from Antigravity's documentation
+**Seen working under agy 1.6.1** (live sessions, 21–22 December 2026): the
+server connects from the workspace file, its tools answer, and the skills are
+listed. Two things were wrong in the first of those sessions and are changed
+since — the skills were not listed while they were links (they are copies
+now), and `AGENTS.md` did not say how agy calls a tool (it does now). Not yet
+seen: what an untrusted folder does, and whether agy hands the server your
+shell's environment. The rest was read from Antigravity's documentation
 (antigravity.google/docs — MCP, Rules, Skills, Hooks and the CLI reference;
 read 2026-12-21). If something here does not match what you see, report it
 from the dashboard's Feedback tab.
@@ -61,6 +62,11 @@ this project's. Inside agy, `/mcp` shows whether `scivo` is connected and
   is the tool `<name>` of the server `scivo`. `AGENTS.md` tells the model so;
   before it did, a session took the server for unconnected and started it by
   hand.
+- **The first message after agy starts.** agy starts the server when you send
+  your first message and hands that message to the model without waiting, so
+  for a few seconds the tools are not there. The session may answer that
+  Scivo's tools are still loading: send the message again. From the second
+  turn on they are there.
 - **Skills are copies.** The other hosts get links into the installed
   package. Under agy the copies are brought up to date when the server starts
   after a package update, and agy reads the folder at the start of a session —

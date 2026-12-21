@@ -163,11 +163,11 @@ HOSTS: tuple[Host, ...] = (
         skill_steps=(("install-skills", "--host", "agy"),),
         sign_in="agy login",
         caveats=(
-            "Seen in one live session so far (agy 1.6.1, 2026-12-21): the "
-            "server connects and its tools answer. The skills were not listed "
-            "there while they were links, so they are copied now — whether agy "
-            "lists the copies has not been seen. Check `/skills` inside agy "
-            "and report what it shows (Feedback tab).",
+            "Seen working under agy 1.6.1 (live sessions, 2026-12-22): the "
+            "server connects, its tools answer and the skills are listed. The "
+            "first message after agy starts can arrive before the tools do — "
+            "agy sends it while the server is still starting — so the session "
+            "may say they are still loading: send the message again.",
             "agy calls an MCP tool through its own `call_mcp_tool` (server "
             "`scivo`, tool `<name>`): where a skill writes `mcp__scivo__<name>`, "
             "that is the tool `<name>` of the server `scivo`. AGENTS.md says "
