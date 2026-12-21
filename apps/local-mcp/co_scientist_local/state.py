@@ -13,6 +13,9 @@ path construction — that's what project_path() is for.
 from __future__ import annotations
 
 import os
+import sys
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable
 
@@ -94,3 +97,138 @@ class State:
                 "and configure ~/.co-scientist/projects/<pid>.toml."
             )
         return self.image_gen
+
+
+# ── a State that is still being made ─────────────────────────────────────────
+
+class NotSignedIn(RuntimeError):
+    """A tool needed the project and the sign-in has not succeeded."""
+
+
+def _to_stderr(line: str) -> None:
+    print(f"co-scientist-local: {line}", file=sys.stderr)
+
+
+class StateLater:
+    """Stands where a State goes while the sign-in is still running.
+
+    The stdio program used to exchange its key and sign in before it built the
+    tool list, so a host waited 1 to 5 s for the answer to `initialize` — and
+    one that does not wait (agy sends the first turn about 1.3 s after it
+    starts the program) had a first turn with no tools (feedback
+    d0a26560b703). Nothing in `initialize` or `tools/list` needs the project.
+    So the tool list is built round this object, the sign-in runs on a thread
+    beside it (`start`), and the first read of anything on it waits for that.
+
+    A sign-in that fails does not stop the program any more. Every read then
+    raises `NotSignedIn` with the reason, which the host shows as the tool's
+    error — where it used to be a program that never came up and a line on a
+    stderr most hosts do not show. A failure that can pass (the network, the
+    service) is tried again by a later read, not more often than
+    `retry_after`; one that cannot (`final`: a refused key, a missing setting)
+    is not, because nothing changes it short of a restart.
+
+    Only attribute reads and writes are passed on. It is not a dataclass, so
+    `dataclasses.replace` does not take it: the hosted server, which does
+    that, builds a real State for each caller.
+    """
+
+    _OWN = ("_make", "_why", "_then", "_final", "_say", "_clock", "_retry_after",
+            "_lock", "_state", "_failed", "_failed_at", "_is_final")
+
+    def __init__(self, make: "Callable[[], State]", *, why: "Callable[[BaseException], str]" = str,
+                 then: "Callable[[State], None] | None" = None,
+                 final: "Callable[[BaseException], bool]" = lambda exc: False,
+                 say: "Callable[[str], None]" = _to_stderr,
+                 retry_after: float = 30.0, clock: "Callable[[], float]" = time.monotonic) -> None:
+        own = object.__setattr__
+        own(self, "_make", make)
+        own(self, "_why", why)
+        own(self, "_then", then)
+        own(self, "_final", final)
+        own(self, "_say", say)
+        own(self, "_clock", clock)
+        own(self, "_retry_after", retry_after)
+        own(self, "_lock", threading.Lock())
+        own(self, "_state", None)
+        own(self, "_failed", None)
+        own(self, "_failed_at", 0.0)
+        own(self, "_is_final", False)
+
+    # -- making it --------------------------------------------------------
+
+    def start(self) -> threading.Thread:
+        """Begin the sign-in on a thread of its own; a failure is said, not raised."""
+        def run() -> None:
+            try:
+                self.resolve()
+            except NotSignedIn:
+                pass                      # said already, and each tool call says it again
+
+        thread = threading.Thread(target=run, name="sign-in", daemon=True)
+        thread.start()
+        return thread
+
+    def peek(self) -> "State | None":
+        """The State if it has been made. Never waits and never makes it."""
+        return self._state
+
+    def resolve(self) -> State:
+        """The State: made now if nobody has, waited for if somebody is."""
+        state = self._state
+        if state is not None:
+            return state
+        with self._lock:
+            if self._state is not None:
+                return self._state
+            if self._failed is not None and (
+                    self._is_final or self._clock() - self._failed_at < self._retry_after):
+                raise NotSignedIn(self._failed)
+            try:
+                state = self._make()
+            except Exception as exc:  # noqa: BLE001 — whatever it was, it is the answer to every tool call
+                is_final = bool(self._final(exc))
+                reason = self._why(exc)
+                what_now = ("Nothing a tool call does changes that: correct it and restart "
+                            "the session." if is_final else
+                            f"It is tried again by a later call, at most every "
+                            f"{self._retry_after:.0f} s.")
+                message = (f"Scivo is not signed in, so no tool can reach the project: "
+                           f"{reason} {what_now}")
+                own = object.__setattr__
+                own(self, "_failed", message)
+                own(self, "_failed_at", self._clock())
+                own(self, "_is_final", is_final)
+                self._say(f"{reason} The program stays up; every tool call answers with this "
+                          + ("until the session is restarted." if is_final
+                             else "until a later call signs in."))
+                raise NotSignedIn(message) from None
+            object.__setattr__(self, "_state", state)
+            object.__setattr__(self, "_failed", None)
+        if self._then is not None:
+            try:
+                self._then(state)
+            except Exception as exc:  # noqa: BLE001 — what follows a sign-in must not undo it
+                self._say(f"a step after sign-in failed ({type(exc).__name__}: {exc}); "
+                          "the session is signed in and goes on")
+        return state
+
+    # -- standing for it --------------------------------------------------
+
+    def __getattr__(self, name: str):
+        # Reached only for names this class does not define.
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)    # copy, pickle and friends probe these: not a reason to sign in
+        return getattr(self.resolve(), name)
+
+    def __setattr__(self, name: str, value) -> None:
+        if name in StateLater._OWN:
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self.resolve(), name, value)
+
+    def __repr__(self) -> str:
+        state = self._state
+        if state is None:
+            return "<StateLater: not signed in yet>"
+        return f"<StateLater: project {state.project_id}>"

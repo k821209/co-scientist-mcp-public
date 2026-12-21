@@ -108,7 +108,12 @@ def build_mcp(state: State) -> FastMCP:
     try:
         from . import usage as _usage
         from .version_check import installed_version as _installed_version
-        _usage.count_calls(mcp, state.project_id, _installed_version() or "")
+        # Not `state.project_id`: a server that answers its host before it has
+        # signed in must not wait for the sign-in to build its tool list.
+        _peek = getattr(type(state), "peek", None)
+        _project = ((lambda: getattr(state.peek(), "project_id", ""))
+                    if _peek is not None else state.project_id)
+        _usage.count_calls(mcp, _project, _installed_version() or "")
     except Exception:  # noqa: BLE001 — a tally must never stop the server
         pass
 

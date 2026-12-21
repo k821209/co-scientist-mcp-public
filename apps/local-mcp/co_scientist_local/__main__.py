@@ -182,11 +182,6 @@ def _seed_memory(backend: InMemoryBackend) -> None:
                  f"loaded ({type(exc).__name__}: {exc}). Not starting on an empty store.")
 
 
-def _build_api_key_state() -> State:
-    """Preferred multi-user path: the key this process was started with."""
-    return build_api_key_state(os.environ["CO_SCIENTIST_API_KEY"])
-
-
 def build_api_key_state(api_key: str) -> State:
     """API key → custom token → ID token → Firestore, as that key's owner.
 
@@ -295,11 +290,83 @@ def _build_service_account_state() -> State:
     return State(project_id=pid, owner_uid=owner_uid, backend=backend)
 
 
+def sign_in_is_final(exc: BaseException) -> bool:
+    """Whether a failed sign-in can only be put right by a person and a restart.
+
+    A key the server refused, a disabled project, a setting that is missing or
+    cannot be used: the process was started with these and trying again reads
+    the same ones. The network, or the service failing, can pass."""
+    from .auth import ExchangeKeyError
+    if isinstance(exc, ExchangeKeyError):
+        return exc.status in (400, 401, 403, 404)
+    return isinstance(exc, (KeyError, ValueError))
+
+
+def _once_signed_in(state: State) -> None:
+    """What a start used to do between signing in and serving, now after both."""
+    print(
+        f"co-scientist-local: token-auth, "
+        f"project={state.project_id}, owner={state.owner_uid}",
+        file=sys.stderr,
+    )
+    _check_claude_md_project_id(state)
+    _with_the_project(state)
+
+
+def _with_the_project(state: State) -> None:
+    """The two things a start does in the background once it has a project."""
+    # The ssh guard reads ~/.co-scientist/cache/servers.json; this is the write
+    # the hook, the Pi extension and the docs always said happened here.
+    # Off the path to the first answer: it reads the registry (0.8 s).
+    from .tools.servers_cache import write_servers_cache_soon
+    write_servers_cache_soon(state)
+
+    # Start the background reaper, which ALSO does the one-shot sweep for local
+    # jobs that died while no session was running. Deliberately not awaited here:
+    # that sweep is O(papers × analyses) sequential Firestore round-trips, and
+    # doing it before mcp.run() delayed the stdio server's first response by that
+    # whole time — a server Claude Code reports as "still connecting"
+    # (feedback bfa97278f680). Nothing needs it finished before the first call.
+    from .tools.runs import start_local_reaper
+    start_local_reaper(state)
+
+
+def signing_in(api_key: str, *, make=None, say=None):
+    """The State of this key's project, to be made while the host is answered.
+
+    Returns a `StateLater`; nothing has gone to the network when it returns.
+    `main` builds the tool list round it and then calls its `start`.
+
+    The modules of ours that the sign-in uses are imported HERE, on the
+    calling thread. The sign-in then runs on a thread beside the one building
+    the tool list, and two threads importing modules that import each other
+    can hand one of them a module half made; with these in place the sign-in
+    thread imports only the network libraries, which the other thread never
+    touches (held by tests/test_start_before_sign_in.py)."""
+    from . import auth, bearer, image_gen, usage  # noqa: F401
+    from .backends import firestore  # noqa: F401
+    from .state import StateLater
+
+    extra = {} if say is None else {"say": say}
+    return StateLater(
+        make or (lambda: build_api_key_state(api_key)),
+        why=lambda exc: startup_failure_message(exc, api_key),
+        final=sign_in_is_final,
+        then=_once_signed_in,
+        **extra,
+    )
+
+
 KEY_SHAPE = "csk_ followed by 48 hex characters"
 
 
 def startup_failure_message(exc: BaseException, api_key: str = "") -> str:
-    """One actionable line for a failure that kills the server at startup.
+    """One actionable line for a sign-in that failed.
+
+    Since 2026-12-22 this is the text of every tool call's error after such a
+    failure (`signing_in`, `state.StateLater`) as well as a line on stderr:
+    the program answers its host first and no longer dies of it. The history
+    below is why the line exists at all.
 
     Everything here is a configuration mistake a person can fix, and every one
     of them used to arrive as a traceback. Worse, under a host the traceback is
@@ -369,24 +436,10 @@ def main() -> None:
         state = _build_dev_state()
         print("co-scientist-local: in-memory (dev mode)", file=sys.stderr)
     elif os.environ.get("CO_SCIENTIST_API_KEY"):
-        try:
-            state = _build_api_key_state()
-        except Exception as e:  # noqa: BLE001
-            # Broad on purpose: this is a process boundary, the process is
-            # going to die either way, and the alternative to a message is a
-            # traceback the person cannot act on. ExchangeKeyError was not in
-            # the old (KeyError, RuntimeError) tuple, which is exactly how a
-            # refused key became an unhandled traceback.
-            print(f"co-scientist-local: "
-                  f"{startup_failure_message(e, os.environ['CO_SCIENTIST_API_KEY'])}",
-                  file=sys.stderr)
-            sys.exit(2)
-        print(
-            f"co-scientist-local: token-auth, "
-            f"project={state.project_id}, owner={state.owner_uid}",
-            file=sys.stderr,
-        )
-        _check_claude_md_project_id(state)
+        # Not signed in here: the host is answered first (`signing_in`), and a
+        # key that is refused becomes the answer to each tool call instead of
+        # a program that never came up.
+        state = signing_in(os.environ["CO_SCIENTIST_API_KEY"])
         _warn_legacy_server_key()
         _warn_legacy_context()
     elif os.environ.get("CO_SCIENTIST_PROJECT_ID") and os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
@@ -416,25 +469,26 @@ def main() -> None:
     # `scivo update` for an install made before that command existed.
     from .command import ensure_link_quietly
     ensure_link_quietly()
-    # The ssh guard reads ~/.co-scientist/cache/servers.json; this is the write
-    # the hook, the Pi extension and the docs always said happened here.
-    # Off the path to the first answer: it reads the registry (0.8 s).
-    from .tools.servers_cache import write_servers_cache_soon
-    write_servers_cache_soon(state)
     from .agents_install import install_agents_quietly
     install_agents_quietly()
 
-    # Start the background reaper, which ALSO does the one-shot sweep for local
-    # jobs that died while no session was running. Deliberately not awaited here:
-    # that sweep is O(papers × analyses) sequential Firestore round-trips, and
-    # doing it before mcp.run() delayed the stdio server's first response by that
-    # whole time — a server Claude Code reports as "still connecting"
-    # (feedback bfa97278f680). Nothing needs it finished before the first call.
-    from .tools.runs import start_local_reaper
-    start_local_reaper(state)
-
     from .mcp_server import build_mcp
-    mcp = build_mcp(state)
+    from .state import StateLater
+    if isinstance(state, StateLater):
+        # What a host waits for is `initialize` and `tools/list`, and neither
+        # needs the project: so the sign-in runs on a thread of its own while
+        # the tool list is built and served, and the first tool call that
+        # needs the project waits for it. Measured with a real key, 12 starts
+        # each, medians (2026-12-22): sign-in first, then the list — answer to
+        # `initialize` 2.53 s, first `whoami` 2.86 s; sign-in beside the
+        # building of the list — 0.85 s and 2.35 s; sign-in started only once
+        # the list was built — 0.71 to 1.00 s and 2.51 to 2.79 s (no sooner
+        # an answer than beside it, and a later first call).
+        state.start()
+        mcp = build_mcp(state)
+    else:
+        _with_the_project(state)
+        mcp = build_mcp(state)
     mcp.run()
 
 

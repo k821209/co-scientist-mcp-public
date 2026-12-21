@@ -73,8 +73,12 @@ def record(kind: str, name: str, project: str = "", *, when: _dt.datetime | None
         pass
 
 
-def count_calls(mcp, project_id: str, version: str = "") -> bool:
+def count_calls(mcp, project_id, version: str = "") -> bool:
     """Count every tool call this server dispatches. True if it is counting.
+
+    `project_id` is the id, or a function that returns it — "" while it is not
+    known, which is the case for a server that answers its host before it has
+    signed in (`state.StateLater`). Asked at each line, never waited for.
 
     At the one place every call passes: the tool manager's `call_tool`. Not a
     wrapper round each of the 239 functions — the server reads each function's
@@ -85,11 +89,20 @@ def count_calls(mcp, project_id: str, version: str = "") -> bool:
     """
     if not enabled():
         return False
+
+    def project() -> str:
+        if not callable(project_id):
+            return project_id
+        try:
+            return project_id() or ""
+        except Exception:  # noqa: BLE001 — a tally never stops a call
+            return ""
+
     manager = getattr(mcp, "_tool_manager", None)
     dispatch = getattr(manager, "call_tool", None)
     if dispatch is None:
         record("start", "not-counting: this mcp library has no tool manager to count at",
-               project_id)
+               project())
         return False
 
     # Who is calling. A session's model is "tool". A host that makes calls of
@@ -102,11 +115,11 @@ def count_calls(mcp, project_id: str, version: str = "") -> bool:
         kind = "tool"
 
     async def call_tool(name, *args, **kwargs):
-        record(kind, name, project_id)
+        record(kind, name, project())
         return await dispatch(name, *args, **kwargs)
 
     manager.call_tool = call_tool
-    record("start", f"counting {version}".strip(), project_id)
+    record("start", f"counting {version}".strip(), project())
     return True
 
 
