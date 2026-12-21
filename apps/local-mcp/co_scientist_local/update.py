@@ -57,14 +57,16 @@ def pip_spec(repo: str | None = None) -> str:
 def config_interpreter(root: pathlib.Path) -> tuple[str | None, str | None]:
     """(interpreter, which file said so) for the MCP wired into `root`.
 
-    Both host config formats are read: `.mcp.json` (Claude Code, Pi, the
-    harness) and `.codex/config.toml`. The TOML is read with a regex rather
+    Every host's config is read: `.mcp.json` (Claude Code, Pi, the harness),
+    `.agents/mcp_config.json` (Antigravity CLI) and `.codex/config.toml`. The TOML is read with a regex rather
     than a parser because tomllib is stdlib only from 3.11 and this has to
     work when run by whatever python the user happens to have — including the
     one that cannot import this package.
     """
-    mcp_json = root / ".mcp.json"
-    if mcp_json.is_file():
+    # `.agents/mcp_config.json` is Antigravity CLI's, and the same map.
+    for mcp_json in (root / ".mcp.json", root / ".agents" / "mcp_config.json"):
+        if not mcp_json.is_file():
+            continue
         try:
             servers = (json.loads(mcp_json.read_text(encoding="utf-8")) or {}
                        ).get("mcpServers") or {}
@@ -72,7 +74,7 @@ def config_interpreter(root: pathlib.Path) -> tuple[str | None, str | None]:
                 cmd = (servers.get(key) or {}).get("command")
                 if cmd:
                     return str(cmd), str(mcp_json)
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError):
             pass
     toml = root / ".codex" / "config.toml"
     if toml.is_file():
@@ -167,11 +169,13 @@ def relink_commands(interpreter: str, root: pathlib.Path, hosts: list[str]) -> l
     """
     out = []
     for host in hosts:
-        if host not in ("claude", "codex"):
+        if host not in ("claude", "codex", "agy"):
             continue
         out.append({"argv": [interpreter, "-m", "co_scientist_local",
                              "install-skills", "--host", host, "--dir", str(root)],
                     "why": f"skills for {host}"})
+        if host == "agy":
+            continue        # skills only: its hook protocol is its own (hosts.py)
         if host == "codex":
             out.append({"argv": [interpreter, "-m", "co_scientist_local",
                                  "install-hooks", "--host", "codex", "--dir", str(root)],

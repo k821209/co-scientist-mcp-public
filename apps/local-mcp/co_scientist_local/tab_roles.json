@@ -45,7 +45,7 @@
       "key": "activity",
       "label": "Activity",
       "role": "The shared checklist and timeline: what is planned, what happened, by whom.",
-      "holds": "to-dos and a reverse-chronological feed of writes and milestones",
+      "holds": "to-dos, a reverse-chronological feed of writes and milestones, and the request box: changes a connected agent asked for on records it did not add, each waiting for the person to approve or decline",
       "not": "reasoning or decisions (Discussion); durable knowledge (Memory)",
       "tools": [
         "add_todo",
@@ -152,7 +152,7 @@
     {
       "key": "setup",
       "label": "Setup guide",
-      "role": "Wiring a session to this project: the API key, the config and skills for Claude Code, Codex or Pi.",
+      "role": "Wiring a session to this project: the API key, the config and skills for Claude Code, Codex, Pi or Antigravity CLI.",
       "holds": "the key, the per-host setup script and files",
       "not": "anything about the research",
       "tools": [

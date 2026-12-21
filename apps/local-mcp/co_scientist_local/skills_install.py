@@ -101,7 +101,8 @@ def _video_wanted(project_dir: pathlib.Path) -> bool:
     """
     if os.environ.get("CO_SCIENTIST_ENABLE_VIDEO") is not None:
         return _features.video_enabled()
-    for name in (".mcp.json", ".codex/config.toml", ".pi/mcp.json"):
+    for name in (".mcp.json", ".codex/config.toml", ".pi/mcp.json",
+                 ".agents/mcp_config.json"):
         try:
             text = (project_dir / name).read_text(encoding="utf-8")
         except OSError:
@@ -115,6 +116,8 @@ def _video_wanted(project_dir: pathlib.Path) -> bool:
 SKILL_DEST = {
     "claude": pathlib.Path(".claude") / "skills",
     "codex": pathlib.Path(".agents") / "skills",
+    # Antigravity CLI reads the same directory Codex does.
+    "agy": pathlib.Path(".agents") / "skills",
 }
 
 
@@ -261,7 +264,18 @@ def _codex_project(project_dir: pathlib.Path) -> bool:
     `AGENTS.md` alone is NOT a marker — Pi reads that name too, and a Pi project
     must not grow an `.agents/skills` nothing reads.
     """
-    return (project_dir / ".agents" / "skills").is_dir() or (project_dir / ".codex").is_dir()
+    if (project_dir / ".codex").is_dir():
+        return True
+    # `.agents/skills` alone is Codex's — unless the directory was wired for
+    # Antigravity CLI, which reads the same one: calling that a Codex project
+    # would have an update write `.codex/hooks.json` into it.
+    return (project_dir / ".agents" / "skills").is_dir() and not _agy_project(project_dir)
+
+
+def _agy_project(project_dir: pathlib.Path) -> bool:
+    """Whether this directory was wired for Antigravity CLI: the workspace
+    MCP config the setup writes is there."""
+    return (project_dir / ".agents" / "mcp_config.json").is_file()
 
 
 def hosts_to_refresh(project_dir: pathlib.Path) -> list[str]:
@@ -275,6 +289,8 @@ def hosts_to_refresh(project_dir: pathlib.Path) -> list[str]:
         hosts.append("claude")
     if _codex_project(project_dir):
         hosts.append("codex")
+    if _agy_project(project_dir):
+        hosts.append("agy")
     return hosts
 
 

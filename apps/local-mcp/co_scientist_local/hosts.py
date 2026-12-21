@@ -1,6 +1,6 @@
 """The agent hosts Scivo can be wired into, as data.
 
-Four hosts run the same MCP and the same skills; what differs between them is
+Five hosts run the same MCP and the same skills; what differs between them is
 small and entirely mechanical — where the server config goes, what the context
 file is called, whether skills are read at all, how the user signs in. That
 difference was written out by hand in three places: the dashboard's Setup tab
@@ -22,6 +22,13 @@ surfaces read them:
 Gemini CLI is deliberately absent: the 2026-07-22 POC passed the plumbing and
 its answer quality was never evaluated, and the user's call on 2026-10-25 was
 not yet. Adding it is a row here, which is the point.
+
+Antigravity CLI (`agy`) is a row since 2026-12-21. It first went on the
+account's connector card, as a remote server; the user: "agy가 클로드 코드
+같은거라, 프로젝트별 셋업으로 넣어두자는건데". Every fact in its row is from
+Antigravity's documentation (antigravity.google/docs — mcp, rules, skills,
+hooks, cli/reference; read 2026-12-21) and NONE has been run under agy: the
+row's first caveat says so to whoever installs it.
 """
 from __future__ import annotations
 
@@ -131,6 +138,40 @@ HOSTS: tuple[Host, ...] = (
             "and would stop seeing the generated one.",
             "Its skills live apart from Claude Code's, so a Pi-only project "
             "keeps no .claude/ directory at all.",
+        ),
+    ),
+    Host(
+        id="agy",
+        label="Antigravity CLI",
+        start="agy",
+        # The WORKSPACE file. `agy mcp add` writes only the global one
+        # (~/.gemini/config/mcp_config.json), which would hand one project's
+        # key to every directory agy is started in.
+        config_path=".agents/mcp_config.json",
+        config_format="json",
+        # agy reads AGENTS.md and GEMINI.md (and .agents/rules/*.md), all of
+        # them together; CLAUDE.md is not among them.
+        context_file="AGENTS.md",
+        reads_skills=True,
+        # The same directory Codex reads. Each skill becomes `/<its name>`.
+        skills_path=".agents/skills/",
+        # Skills only. agy has hooks, but its protocol is its own (camelCase
+        # JSON, a `decision` field, failures ignored), so the Codex hooks would
+        # be a file nothing understands: no banner and no ssh guard here.
+        skill_steps=(("install-skills", "--host", "agy"),),
+        sign_in="agy login",
+        caveats=(
+            "Written from Antigravity's documentation and not yet run under "
+            "agy. If the tools or the skills do not appear, check `/mcp` and "
+            "`/skills` inside agy and report what they show (Feedback tab).",
+            "agy calls an MCP tool through its own `call_mcp_tool` (server "
+            "`scivo`, tool `<name>`): where a skill writes `mcp__scivo__<name>`, "
+            "that is the tool `<name>` of the server `scivo`.",
+            "No hooks are installed for agy, so nothing stops a job started "
+            "with a raw ssh: launch remote work with submit_remote_job.",
+            "The key is in `.agents/mcp_config.json` in clear text (kept out "
+            "of git). If agy holds the workspace as untrusted it may not load "
+            "that file until you trust the directory.",
         ),
     ),
     Host(

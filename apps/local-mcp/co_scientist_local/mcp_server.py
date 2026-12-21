@@ -37,6 +37,7 @@ from .tools import analyses as _analyses
 from .tools import csl as _csl
 from .tools import decks as _decks
 from .tools import deck_render as _deck_render
+from .tools import blog_post as _blog_post
 from .tools import exports as _exports
 from .tools import feedback as _feedback
 from .tools import imports as _imports
@@ -4098,6 +4099,58 @@ def build_mcp(state: State) -> FastMCP:
         `scope`: main | supplementary | all (default supplementary)."""
         return _exports.attach_export(
             state, slug, local_path=local_path, filename=filename, scope=scope,
+        )
+
+    @mcp.tool()
+    def list_blogs() -> dict[str, Any]:
+        """The blogs of the Blogger account connected to this Scivo account:
+        `{connected, blogs: [{id, name, url}]}`.
+
+        A person connects Blogger once, on the dashboard's Account page
+        (Connections tab) — a session cannot, and when none is connected the
+        reply is `connected: false` with `connect_at`, the address to give
+        them. Blogger may not be open to every account yet; the refusal says
+        so in its own words."""
+        return _blog_post.list_blogs(state)
+
+    @mcp.tool()
+    def send_blog_draft(
+        slug: str,
+        blog_id: str | None = None,
+        labels: list[str] | None = None,
+        new_post: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Send a paper to the person's own Blogger blog as a DRAFT. Nothing
+        here publishes: the person reads the draft on Blogger (`edit_url`) and
+        presses Publish there. Say that when you report it — "sent" is not
+        "published".
+
+        The post is the paper's title and its sections in order, each under
+        its heading. Citations are numbered in order of appearance with the
+        cited works listed at the end; `{fig:N}` / `{tab:N}` read as words;
+        tables are HTML tables. Each main figure's image is carried INSIDE the
+        post (Blogger's API has no upload), made smaller when its long side
+        is over 1600 px; a figure with no image is left out and named in
+        `warnings`. Supplementary items are not in the post. Formulas stay as
+        typed (`$x_i$`) — `warnings` gives the count, since a blog shows them
+        as mathematics only if its theme loads a formula renderer.
+
+        `blog_id`: needed only when the account has several blogs and this
+        paper was not sent before (`list_blogs`; the refusal lists them too).
+        The paper remembers where it went, so sending again REPLACES that
+        draft — while it is still a draft. Once the person has published or
+        deleted it the function refuses to touch it; `new_post=True` then
+        makes a new draft and leaves the old post alone.
+        `labels`: Blogger's tags for the post, up to 20.
+        `dry_run=True`: render and measure only — nothing is sent or stored.
+
+        Returns `{state: "draft", created, post_id, blog_id, edit_url,
+        html_chars, figures, tables, references, warnings, note}`; never the
+        HTML. Read `warnings` to the person. Not connected, not open to this
+        account yet, or too large: refused in a sentence that says which."""
+        return _blog_post.send_blog_draft(
+            state, slug, blog_id=blog_id, labels=labels, new_post=new_post, dry_run=dry_run,
         )
 
     @mcp.tool()

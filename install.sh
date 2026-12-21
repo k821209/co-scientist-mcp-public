@@ -41,7 +41,7 @@ FORCE=
 
 usage() {
   cat <<'USAGE'
-Usage: install.sh [--host claude|codex|pi|harness] [--project <pid>] [--key <key>] [--dir <path>] [--force]
+Usage: install.sh [--host claude|codex|pi|agy|harness] [--project <pid>] [--key <key>] [--dir <path>] [--force]
 
   --host     the agent you will run Scivo from (default: claude)
   --project  the project id, from the dashboard's Setup tab

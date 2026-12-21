@@ -68,7 +68,8 @@ CODEX_FORWARDED_ENV = (
 
 
 def mcp_json(api_key: str, interpreter: str, *, host_id: str = "claude") -> str:
-    """The `.mcp.json` Claude Code and Pi both read.
+    """The `.mcp.json` Claude Code and Pi both read — and, for `agy`, the
+    `.agents/mcp_config.json` Antigravity CLI reads: the same `mcpServers` map.
 
     `command` is the interpreter that HAS the package, never a bare `python3`:
     that resolves through PATH and picks a different one under another shell,
@@ -89,6 +90,11 @@ def mcp_json(api_key: str, interpreter: str, *, host_id: str = "claude") -> str:
     if host_id == "pi":
         doc["directTools"] = list(PI_DIRECT_TOOLS)
         doc["toolPrefix"] = "mcp"
+    if host_id == "agy":
+        # Antigravity's entry is told apart by its transport key — `command`
+        # for a local server — and its page lists no `type`. An entry is
+        # written with the keys that page names and no others.
+        del doc["mcpServers"][SERVER_NAME]["type"]
     return json.dumps(
         doc,
         indent=2,
