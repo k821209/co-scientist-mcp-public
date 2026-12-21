@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import pathlib
 
+from . import hosts as _hosts
+
 DASHBOARD = "https://co-scientist-5af1a.web.app"
 
 # The server was `co_scientist` until 2026-09-09. A context file written before
@@ -66,7 +68,72 @@ def context_warning(start: pathlib.Path) -> str | None:
             "of the file.")
 
 
-def render(project_id: str, *, config: str, context: str) -> str:
+# What a host needs said in the file itself, because the file is where the
+# model reads which tools to call. Under agy the names below are not in its
+# tool list at all: a live session (agy 1.6.1, feedback a91b70ce5e8b,
+# 2026-12-21) read "Call `mcp__scivo__whoami()`", found no such tool, took the
+# server for unconnected and started `python -m co_scientist_local` by hand.
+# The caveat printed at install time is read by a person once; this is read by
+# the model every session.
+HOST_NOTES: dict[str, tuple[str, str]] = {
+    # host id: (the word whose presence means the note is already there, the note)
+    "agy": ("call_mcp_tool", """**Under Antigravity CLI (`agy`), every tool here is called through `call_mcp_tool`.**
+agy does not list this server's tools by name. `mcp__scivo__<tool>(…)` — in
+this file, in the guide and in the skills — means
+`call_mcp_tool(ServerName="scivo", ToolName="<tool>", Arguments={…})`. The
+server is already connected from `.agents/mcp_config.json`: do not start
+`python -m co_scientist_local` yourself, and do not take `agy mcp list` as
+the answer — it shows the global config only, not this folder's.
+"""),
+}
+_START_HEADING = "## On session start (every session)"
+
+
+def _host_note(host_id: str | None) -> str:
+    note = HOST_NOTES.get(host_id or "")
+    return f"{note[1]}\n" if note else ""
+
+
+def add_host_note(root: pathlib.Path | str, host_id: str | None) -> bool:
+    """Put a host's note into a context file that is already there. True when
+    the file was changed.
+
+    Only into a file that tells the model to call this server's tools
+    (`mcp__scivo__`) and does not carry the note yet: that file is giving an
+    instruction the host cannot follow as written. Nothing else in it is
+    touched, and no file is created — a project with no context file has no
+    instruction to correct.
+    """
+    note = HOST_NOTES.get(host_id or "")
+    if not note:
+        return False
+    marker, body = note
+    # The file THAT host reads, from the table: agy does not read CLAUDE.md,
+    # and Claude Code has no use for agy's note.
+    for name in (_hosts.host(host_id).context_file,):
+        path = pathlib.Path(root) / name
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if CURRENT_PREFIX not in text or marker in text:
+            continue
+        if _START_HEADING in text:
+            head, _, tail = text.partition(_START_HEADING)
+            # As a new file has it: heading, the note, then what followed.
+            rest = tail.lstrip("\n")
+            text = f"{head}{_START_HEADING}\n\n{body}\n{rest}"
+        else:
+            text = text.rstrip("\n") + "\n\n" + body
+        try:
+            path.write_text(text, encoding="utf-8")
+        except OSError:
+            continue
+        return True
+    return False
+
+
+def render(project_id: str, *, config: str, context: str, host_id: str | None = None) -> str:
     return f"""# Scivo project
 
 Project id: `{project_id}`
@@ -74,7 +141,7 @@ Dashboard: {DASHBOARD}/projects/{project_id}/papers
 
 ## On session start (every session)
 
-1. Call `mcp__scivo__whoami()` once.
+{_host_note(host_id)}1. Call `mcp__scivo__whoami()` once.
    - Verify the returned `project_id` equals `{project_id}`. If they differ,
      STOP and tell the user — `{config}` and `{context}` were made for
      two different dashboard projects. Have them run the install line from
@@ -107,7 +174,8 @@ never share it as "just this project's key".
 """
 
 
-def ensure(root: pathlib.Path, project_id: str | None, *, config: str, context: str) -> dict:
+def ensure(root: pathlib.Path, project_id: str | None, *, config: str, context: str,
+           host_id: str | None = None) -> dict:
     """Write the file when it is absent; never over one that is there.
 
     An existing file is the user's — it may hold their own instructions — so
@@ -118,6 +186,9 @@ def ensure(root: pathlib.Path, project_id: str | None, *, config: str, context: 
     can only be a call to a tool that no longer exists, the file is what tells
     the model which tools to call, and re-running this is how an install is
     brought up to date. Everything else in the file is left as it was.
+
+    And one thing is added, for a host that needs it said (`HOST_NOTES`): how
+    that host calls the tools the file names. See `add_host_note`.
     """
     path = root / context
     if path.exists():
@@ -133,9 +204,12 @@ def ensure(root: pathlib.Path, project_id: str | None, *, config: str, context: 
             out["renamed"] = renamed
         out["state"] = ("names another project" if project_id and project_id not in text
                         else "kept")
+        noted = add_host_note(root, host_id)
         return {"file": out["file"], "state": out["state"],
-                **({"renamed": renamed} if renamed else {})}
+                **({"renamed": renamed} if renamed else {}),
+                **({"added": f"how {host_id} calls the tools"} if noted else {})}
     if not project_id:
         return {"file": context, "state": "not written: no --project"}
-    path.write_text(render(project_id, config=config, context=context), encoding="utf-8")
+    path.write_text(render(project_id, config=config, context=context, host_id=host_id),
+                    encoding="utf-8")
     return {"file": context, "state": "written"}

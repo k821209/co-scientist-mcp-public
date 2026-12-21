@@ -121,22 +121,107 @@ SKILL_DEST = {
 }
 
 
+# Hosts that get real directories, not links. agy 1.6.1 listed none of the
+# skills linked into `.agents/skills/` — only its own six (a live session's
+# report, feedback a91b70ce5e8b, 2026-12-21). Its documentation says the
+# directory is scanned one level deep and says nothing about links. Whether a
+# copy IS listed has not been seen either; it is what the documentation
+# describes, which a link was not.
+COPIED_FOR = frozenset({"agy"})
+# Inside a copy we made: that it is ours (so a later run may replace or remove
+# it) and what it was copied from (so an unchanged one is left alone — the
+# server starts while the host is reading this directory).
+COPY_MARK = ".scivo-skill"
+
+
+def default_strategy(host: str, project_dir: pathlib.Path) -> str:
+    """Copy for a host that does not read links — and for any host sharing
+    that host's directory in a project wired for both. Codex and agy both read
+    `.agents/skills/`: linking for one and copying for the other would rewrite
+    every skill twice at each start."""
+    if host in COPIED_FOR:
+        return "copy"
+    for other in COPIED_FOR:
+        if SKILL_DEST.get(other) == SKILL_DEST.get(host) and _wired_for(other, project_dir):
+            return "copy"
+    return "symlink"
+
+
+def _wired_for(host: str, project_dir: pathlib.Path) -> bool:
+    return host == "agy" and _agy_project(project_dir)
+
+
+def _fingerprint(src: pathlib.Path) -> str:
+    """Files, bytes and the newest change under a skill: enough to tell that
+    the package's copy has moved since ours was made."""
+    count = size = newest = 0
+    for path in src.rglob("*"):
+        try:
+            if path.is_file():
+                st = path.stat()
+                count, size, newest = count + 1, size + st.st_size, max(newest, st.st_mtime_ns)
+        except OSError:
+            continue
+    return f"{count}:{size}:{newest}"
+
+
+def _mark_of(dst: pathlib.Path) -> str | None:
+    """What our mark in `dst` says, or None when `dst` is not a copy of ours."""
+    try:
+        if dst.is_symlink() or not dst.is_dir():
+            return None
+        return (dst / COPY_MARK).read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _copy_skill(src: pathlib.Path, dst: pathlib.Path) -> bool:
+    """A real directory at `dst` holding `src`. False when the one there is
+    already ours and current, and nothing was touched.
+
+    Built beside the skills directory and moved in, so a host scanning the
+    directory meanwhile sees the old skill or the new one, never half of one
+    — and never a scratch folder it would list as a skill.
+    """
+    mark = f"{src}\n{_fingerprint(src)}\n"
+    if _mark_of(dst) == mark:
+        return False
+    scratch = dst.parent.parent / f".{dst.parent.name}-{dst.name}.{os.getpid()}.new"
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    try:
+        shutil.copytree(src, scratch)
+        (scratch / COPY_MARK).write_text(mark, encoding="utf-8")
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+        elif dst.is_dir():
+            shutil.rmtree(dst)
+        os.replace(scratch, dst)
+    finally:
+        if scratch.exists():
+            shutil.rmtree(scratch, ignore_errors=True)
+    return True
+
+
 def install_skills(
     project_dir: pathlib.Path | str = ".",
     *,
     source: pathlib.Path | None = None,
-    strategy: str = "symlink",  # or "copy"
+    strategy: str | None = None,  # "symlink" or "copy"; None = what the host reads
     host: str = "claude",
 ) -> dict:
     """Link/copy each bundled skill into the host's skills dir under `project_dir`.
 
     Replaces an existing entry for any of *our* skill names (a stale symlink or
     a stale plain-dir copy) so an upgrade / `git pull` is reflected. Names that
-    are not part of our set are never touched. Returns a summary dict.
+    are not part of our set are never touched. Returns a summary dict:
+    `installed` is every skill of ours that is there now, `written` the ones
+    this call had to write.
     """
     if host not in SKILL_DEST:
         raise ValueError(f"unknown host {host!r}; one of {sorted(SKILL_DEST)}")
     project_dir = pathlib.Path(project_dir).resolve()
+    strategy = strategy or default_strategy(host, project_dir)
     source = source or find_skills_source(project_dir)
     # Also covers an explicitly-passed path that does not exist or holds no
     # skills: iterating it would raise FileNotFoundError rather than returning
@@ -149,41 +234,65 @@ def install_skills(
     dest_root.mkdir(parents=True, exist_ok=True)
 
     installed: list[str] = []
+    written: list[str] = []
     skipped: list[str] = []
     held: list[str] = []
     video = _video_wanted(project_dir)
-    for name in _skill_names(source):
+    names = _skill_names(source)
+    for name in names:
         src = source / name
         dst = dest_root / name
         if "video" in skill_requires(src) and not video:
-            # Not linked — and a link WE made earlier is taken away, so the
-            # skill stops being offered. Only a symlink into this package: a
-            # directory someone put there by hand is theirs.
+            # Not linked — and one WE put there earlier is taken away, so the
+            # skill stops being offered. Only a symlink into this package or a
+            # copy carrying our mark: a directory someone put there by hand is
+            # theirs.
             try:
                 if dst.is_symlink() and pathlib.Path(os.readlink(dst)).resolve().parent == source.resolve():
                     dst.unlink()
+                elif _mark_of(dst) is not None:
+                    shutil.rmtree(dst)
             except OSError:
                 pass
             held.append(name)
             continue
         try:
-            if dst.is_symlink() or dst.is_file():
-                dst.unlink()
-            elif dst.is_dir():
-                shutil.rmtree(dst)
             if strategy == "symlink":
+                if dst.is_symlink() or dst.is_file():
+                    dst.unlink()
+                elif dst.is_dir():
+                    shutil.rmtree(dst)
                 try:
                     dst.symlink_to(src, target_is_directory=True)
                 except OSError:
                     shutil.copytree(src, dst)
-            else:
-                shutil.copytree(src, dst)
+                written.append(name)
+            elif _copy_skill(src, dst):
+                written.append(name)
             installed.append(name)
         except OSError as e:
             skipped.append(f"{name}: {e}")
 
-    out = {"installed": installed, "skipped": skipped, "host": host,
+    removed: list[str] = []
+    if strategy == "copy":
+        # A skill the package no longer has. A link to it would dangle and the
+        # host would drop it; a copy would go on being offered for good.
+        try:
+            entries = sorted(dest_root.iterdir())
+        except OSError:
+            entries = []
+        for entry in entries:
+            if entry.name not in names and _mark_of(entry) is not None:
+                try:
+                    shutil.rmtree(entry)
+                    removed.append(entry.name)
+                except OSError:
+                    pass
+
+    out = {"installed": installed, "written": written, "skipped": skipped, "host": host,
            "source": str(source), "dest": str(dest_root), "strategy": strategy}
+    if removed:
+        out["removed"] = removed
     if held:
         out["held"] = held
         out["held_reason"] = ("video tools are off on this machine — set "
@@ -309,8 +418,9 @@ def install_skills_quietly() -> None:
             print(f"co-scientist-local: skill install skipped ({e})", file=sys.stderr)
             continue
         if res.get("installed"):
+            did = "linked" if res.get("strategy") == "symlink" else "copied"
             print(
-                f"co-scientist-local: linked {len(res['installed'])} skills -> "
+                f"co-scientist-local: {did} {len(res['installed'])} skills -> "
                 f"{res.get('dest')}",
                 file=sys.stderr,
             )
@@ -326,23 +436,32 @@ def cli(argv: list[str]) -> int:
     p = argparse.ArgumentParser(
         prog="co-scientist-local install-skills",
         description="Link bundled skills into a project's skills dir "
-                    "(.claude/skills for Claude Code, .agents/skills for Codex)",
+                    "(.claude/skills for Claude Code, .agents/skills for Codex; "
+                    "copied, not linked, for Antigravity CLI)",
     )
     p.add_argument("--dir", default=".", help="project dir (default: cwd)")
     p.add_argument("--copy", action="store_true",
-                   help="copy skills instead of symlinking")
+                   help="copy skills instead of symlinking (already the way for "
+                        "a host that does not read links: agy)")
     p.add_argument("--host", default="claude", choices=sorted(SKILL_DEST),
                    help="which host's skills dir to write (default: claude)")
     args = p.parse_args(argv)
 
     res = install_skills(
-        args.dir, strategy="copy" if args.copy else "symlink", host=args.host,
+        args.dir, strategy="copy" if args.copy else None, host=args.host,
     )
     if res.get("error"):
         print(f"✗ {res['error']}", file=sys.stderr)
         return 1
-    print(f"✓ Linked {len(res['installed'])} skills into {res['dest']}")
+    did = "Linked" if res["strategy"] == "symlink" else "Copied"
+    print(f"✓ {did} {len(res['installed'])} skills into {res['dest']}")
     print(f"  source: {res['source']} ({res['strategy']})")
+    # The skills name tools as `mcp__scivo__<name>`. Where a host calls them
+    # another way, the context file has to say so, and this command is what an
+    # update runs for a project wired before it did.
+    from . import context_file as _context_file
+    if _context_file.add_host_note(args.dir, args.host):
+        print(f"  added to the context file: how {args.host} calls the tools")
     if res["installed"]:
         print("  " + ", ".join(res["installed"]))
     for s in res["skipped"]:

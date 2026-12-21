@@ -1115,16 +1115,18 @@ invoked as `$<skill-name>` there; a `/<skill-name>` in a skill's text means
 the same skill.
 
 **Under Antigravity CLI (`agy`), a tool is called through `call_mcp_tool`.**
-agy lists this server's tools by name and calls one as
-`call_mcp_tool(ServerName="scivo", ToolName="<name>", Arguments={{…}})`; a
+agy does not put this server's tools in its tool list by name; it calls one as
+`call_mcp_tool(ServerName="scivo", ToolName="<name>", Arguments={{…}})`. A
 tool it was configured to load eagerly appears as `mcp_scivo_<name>` instead.
 So where a skill writes `mcp__scivo__<name>`, that is the tool `<name>` of the
 server `scivo` — the part after the second double underscore is the name to
-look up. Skills are `/<skill-name>` there, as written. No hook guards a raw
-`ssh … nohup` under agy: the remote job rule below is yours to keep. (This
-paragraph is from Antigravity's documentation, read 2026-12-21, and has not
-been checked in a session: if a call takes another form, go by what agy's
-own listing of its MCP servers shows.)
+look up. The server is connected from the folder's own config, which agy's
+command-line listing of MCP servers does not show: an empty listing there is
+not a reason to start the server by hand. Skills are `/<skill-name>` there, as
+written. No hook guards a raw `ssh … nohup` under agy: the remote job rule
+below is yours to keep. (The `call_mcp_tool` form was seen working in one
+live session, agy 1.6.1, 2026-12-21; the eager form is from Antigravity's
+documentation only.)
 
 papers · sections · reviews · figures · tables · references · materials
 · analyses · runs · servers (HPC) · exports · journal CSL · requirements

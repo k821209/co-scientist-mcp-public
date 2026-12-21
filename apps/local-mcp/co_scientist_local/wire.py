@@ -210,7 +210,7 @@ def wire(host_id: str, *, api_key: str, project: str | None, root: pathlib.Path,
     _ignore(root, spec.config_path)
     # The file the session reads first. Not ignored: it holds no key.
     context = context_file.ensure(root, project, config=spec.config_path,
-                                  context=spec.context_file)
+                                  context=spec.context_file, host_id=host_id)
 
     # Skills, where this host looks for them — from the table, not from a
     # default here. Two bugs came out of deciding it in this function: the

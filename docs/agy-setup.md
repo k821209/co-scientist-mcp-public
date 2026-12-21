@@ -4,11 +4,15 @@ Antigravity CLI is wired into a project folder the same way Claude Code and
 Codex are: the Scivo MCP runs on your computer, started by agy, with every
 tool and the skills.
 
-**Not yet run under agy.** Everything below was read from Antigravity's
-documentation (antigravity.google/docs — MCP, Rules, Skills, Hooks and the CLI
-reference; read 2026-12-21). Nobody has started agy on a folder wired this
-way. If something here does not match what you see, report it from the
-dashboard's Feedback tab.
+**Seen in one live session so far** (agy 1.6.1, 2026-12-21): the server
+connected from the workspace file and its tools answered. Two things were
+wrong in that session and are changed since — the skills were not listed while
+they were links (they are copied now), and `AGENTS.md` did not say how agy
+calls a tool (it does now). Whether agy lists the copied skills has not been
+seen yet. The rest was read from Antigravity's documentation
+(antigravity.google/docs — MCP, Rules, Skills, Hooks and the CLI reference;
+read 2026-12-21). If something here does not match what you see, report it
+from the dashboard's Feedback tab.
 
 ## 1. Install (one line, in the project folder)
 
@@ -28,8 +32,8 @@ It asks for the project's API key as it runs. It needs Python 3.11 or newer
 | File | What it is |
 |---|---|
 | `.agents/mcp_config.json` | The workspace MCP config agy reads: one server, `scivo`, by `command` / `args` / `env`. It holds the project's API key in clear text and is added to `.gitignore`. |
-| `AGENTS.md` | The project instructions agy reads (it reads `AGENTS.md` and `GEMINI.md`, not `CLAUDE.md`). An `AGENTS.md` of your own is kept. |
-| `.agents/skills/` | The skills, linked from the installed package. agy turns each into a `/<skill-name>` command. |
+| `AGENTS.md` | The project instructions agy reads (it reads `AGENTS.md` and `GEMINI.md`, not `CLAUDE.md`). It says how agy calls this server's tools. An `AGENTS.md` of your own is kept; one that names the tools gets that paragraph added, and nothing else in it changes. |
+| `.agents/skills/` | The skills, copied from the installed package — real folders, because agy did not list linked ones. agy turns each into a `/<skill-name>` command. A folder of your own in there is left alone. |
 
 The workspace file is used on purpose. `agy mcp add` writes only the global
 `~/.gemini/config/mcp_config.json`, which would give one project's key to
@@ -46,11 +50,21 @@ Check it once: ask it to run `whoami`. The project id it reports should be
 this project's. Inside agy, `/mcp` shows whether `scivo` is connected and
 `/skills` lists the skills.
 
+`agy mcp list` in a shell is not that check. It reads only the global
+`~/.gemini/config/mcp_config.json`, so for a folder wired this way it prints
+"No MCP servers configured" while the session has the server.
+
 ## What is different under agy
 
 - **Tool names.** agy calls an MCP tool through its own `call_mcp_tool`
   (server `scivo`, tool `<name>`). The skills write `mcp__scivo__<name>`: that
-  is the tool `<name>` of the server `scivo`.
+  is the tool `<name>` of the server `scivo`. `AGENTS.md` tells the model so;
+  before it did, a session took the server for unconnected and started it by
+  hand.
+- **Skills are copies.** The other hosts get links into the installed
+  package. Under agy the copies are brought up to date when the server starts
+  after a package update, and agy reads the folder at the start of a session —
+  so a changed skill shows from the session after that.
 - **No hooks.** agy has hooks, but its protocol is its own, so the hooks the
   other hosts get — the session-start banner and the guard that stops a remote
   job started with a raw `ssh` — are not installed. Ask for remote work to be

@@ -154,6 +154,8 @@ HOSTS: tuple[Host, ...] = (
         context_file="AGENTS.md",
         reads_skills=True,
         # The same directory Codex reads. Each skill becomes `/<its name>`.
+        # Copied there, not linked (`skills_install.COPIED_FOR`): agy 1.6.1
+        # listed none of the linked ones.
         skills_path=".agents/skills/",
         # Skills only. agy has hooks, but its protocol is its own (camelCase
         # JSON, a `decision` field, failures ignored), so the Codex hooks would
@@ -161,12 +163,18 @@ HOSTS: tuple[Host, ...] = (
         skill_steps=(("install-skills", "--host", "agy"),),
         sign_in="agy login",
         caveats=(
-            "Written from Antigravity's documentation and not yet run under "
-            "agy. If the tools or the skills do not appear, check `/mcp` and "
-            "`/skills` inside agy and report what they show (Feedback tab).",
+            "Seen in one live session so far (agy 1.6.1, 2026-12-21): the "
+            "server connects and its tools answer. The skills were not listed "
+            "there while they were links, so they are copied now — whether agy "
+            "lists the copies has not been seen. Check `/skills` inside agy "
+            "and report what it shows (Feedback tab).",
             "agy calls an MCP tool through its own `call_mcp_tool` (server "
             "`scivo`, tool `<name>`): where a skill writes `mcp__scivo__<name>`, "
-            "that is the tool `<name>` of the server `scivo`.",
+            "that is the tool `<name>` of the server `scivo`. AGENTS.md says "
+            "so to the model.",
+            "`agy mcp list` reads only the global config, so it prints \"No "
+            "MCP servers configured\" for a folder wired this way. That is "
+            "not a failure: ask the session to run whoami instead.",
             "No hooks are installed for agy, so nothing stops a job started "
             "with a raw ssh: launch remote work with submit_remote_job.",
             "The key is in `.agents/mcp_config.json` in clear text (kept out "
