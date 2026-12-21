@@ -427,6 +427,19 @@ def install_skills_quietly() -> None:
         elif res.get("error"):
             print(f"co-scientist-local: skills not installed ({res['error']})",
                   file=sys.stderr)
+        # The note on how this host calls the tools, too. `update` run in
+        # another folder upgrades the package and says "skills are refreshed
+        # when the project's next session starts" — and this is that start. A
+        # project was left with the note an earlier build wrote, the one that
+        # sent the model looking for a fault (feedback d0a26560b703). Only our
+        # own paragraph is added or replaced (`context_file.add_host_note`).
+        try:
+            from . import context_file as _context_file
+            if _context_file.add_host_note(cwd, host):
+                print(f"co-scientist-local: brought the context file's note on how {host} "
+                      "calls the tools up to date", file=sys.stderr)
+        except Exception:  # never break server startup
+            pass
 
 
 def cli(argv: list[str]) -> int:
