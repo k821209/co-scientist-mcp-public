@@ -45,7 +45,13 @@ from ..util import now_iso, slugify
 
 KINDS = (
     "expression_matrix", "annotation", "genome", "metadata",
-    "reads", "variants", "alignment", "phenotype", "other",
+    "reads", "variants", "alignment", "phenotype",
+    # What an analysis MADE and a later run reads: a trained adapter, a
+    # checkpoint. It used to fall to "other", the value for what fits nowhere,
+    # so listing by kind could not find the most expensive file in a project
+    # (feedback d9cae6b5fe7a).
+    "model",
+    "other",
 )
 
 
@@ -85,6 +91,46 @@ def _norm_joins(joins_with) -> list[dict]:
             "note": (str(j["note"]).strip() if j.get("note") else None),
         })
     return out
+
+
+def _unregistered_joins(state: State, doc: dict, known: set[str] | None = None) -> list[str]:
+    """The names in this record's `joins_with` that no dataset is registered
+    under — a reference to nothing. Derived at each read and never stored, so
+    registering the missing dataset settles it without touching this record."""
+    targets = [str(j.get("dataset") or "") for j in (doc.get("joins_with") or [])]
+    if not targets:
+        return []
+    if known is None:
+        known = {key for key, _ in state.backend.list_collection(state.project_path("datasets"))}
+    missing: list[str] = []
+    for target in targets:
+        try:
+            there = _norm(target) in known
+        except ValueError:
+            there = False
+        if not there and target not in missing:
+            missing.append(target)
+    return missing
+
+
+def _with_join_check(state: State, doc: dict, *, warn: bool, known: set[str] | None = None) -> dict:
+    missing = _unregistered_joins(state, doc, known)
+    if not missing:
+        return doc
+    out = {**doc, "joins_with_unregistered": missing}
+    if warn:
+        names = ", ".join(repr(m) for m in missing)
+        out["warnings"] = [
+            f"joins_with names {names}, which no dataset is registered under. A join "
+            f"record to a name is not a map to the data: register_dataset it (path, "
+            f"server, a real example id), or correct the name."]
+    return out
+
+
+def read_dataset(state: State, name: str) -> dict:
+    """A record as a reader gets it: with the joins that point at nothing
+    named. `get_dataset` stays the stored record, for the code that writes."""
+    return _with_join_check(state, get_dataset(state, name), warn=False)
 
 
 def register_dataset(
@@ -146,7 +192,7 @@ def register_dataset(
         "updated_at": now,
     }
     state.backend.set_doc(doc_path, doc)
-    return doc
+    return _with_join_check(state, doc, warn=True)
 
 
 def update_dataset(state: State, name: str, **fields) -> dict:
@@ -170,7 +216,7 @@ def update_dataset(state: State, name: str, **fields) -> dict:
         patch["joins_with"] = _norm_joins(patch["joins_with"])
     patch["updated_at"] = now_iso()
     state.backend.update_doc(doc_path, patch)
-    return state.backend.get_doc(doc_path)
+    return _with_join_check(state, state.backend.get_doc(doc_path), warn=True)
 
 
 def get_dataset(state: State, name: str) -> dict:
@@ -193,8 +239,9 @@ def list_datasets(
     concluding "rice and tomato have no tissue information" after searching two
     of three servers — the registry is the answer to "what else is there".
     """
-    rows = [d for _, d in state.backend.list_collection(
-        state.project_path("datasets"))]
+    pairs = state.backend.list_collection(state.project_path("datasets"))
+    known = {key for key, _ in pairs}
+    rows = [_with_join_check(state, d, warn=False, known=known) for _, d in pairs]
     if kind:
         rows = [d for d in rows if d.get("kind") == kind]
     if server_alias:

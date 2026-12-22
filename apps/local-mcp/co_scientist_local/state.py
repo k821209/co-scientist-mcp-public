@@ -113,10 +113,18 @@ class StateLater:
     """Stands where a State goes while the sign-in is still running.
 
     The stdio program used to exchange its key and sign in before it built the
-    tool list, so a host waited 1 to 5 s for the answer to `initialize` — and
-    one that does not wait (agy sends the first turn about 1.3 s after it
-    starts the program) had a first turn with no tools (feedback
-    d0a26560b703). Nothing in `initialize` or `tools/list` needs the project.
+    tool list, so a host waited 1 to 5 s for the answer to `initialize`
+    (feedback d0a26560b703, from a live agy session). Nothing in `initialize`
+    or `tools/list` needs the project.
+
+    What it did and did not do, seen under agy 1.6.1 the day it shipped: the
+    program answered 1.4 s after the first message, where it had taken 2.9 s.
+    The first turn still had no tools — it was sent 4.4 s AFTER the tool list
+    was in agy's hands. agy takes its list of ready servers when the message
+    is sent, before it starts this program, so nothing done here reaches that
+    turn; the note in AGENTS.md is what covers it. The shorter start, on
+    every host, is what this is for.
+
     So the tool list is built round this object, the sign-in runs on a thread
     beside it (`start`), and the first read of anything on it waits for that.
 

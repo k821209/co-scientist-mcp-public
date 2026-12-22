@@ -27,7 +27,10 @@ it does not:
   sheet turns them off under `prefers-reduced-motion` — do not re-enable it.
 - **Editing.** `update_study(study_id, html=…)` amends in place and re-stamps
   `sources`. `write_study(study_id=…)` replaces the whole record (every field)
-  and does not re-stamp. Never write-new-then-delete.
+  and does not re-stamp. Never write-new-then-delete. For one passage, or a
+  section added to a long study, `replace_in_study`: the document is not sent
+  again, so nothing in it is re-typed. Do not start a second study to avoid
+  re-sending the first.
 
 **Compose with the base; do not rebuild it.** The base publishes its colours as
 tokens — `--scivo-ground`, `--scivo-surface`, `--scivo-ink`, `--scivo-muted`,

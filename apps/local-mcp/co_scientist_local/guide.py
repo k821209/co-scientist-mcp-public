@@ -332,7 +332,8 @@ cited decision is reversed — `list_studies()` shows the document as `stale` an
 names WHICH source moved, without anyone having to remember. **Read
 `list_studies()` before quoting a number out of one of these.** Passing new
 `html` to `update_study` re-stamps the sources, because rewriting the tables is
-what makes them current again.
+what makes them current again. `replace_in_study` changes one passage, or adds
+a section, without the document being sent — and does not re-stamp.
 
 **Questions, not comments.** A reader leaves a QUESTION on a study —
 `list_study_questions()` (every study, open by default; each row carries
@@ -787,6 +788,12 @@ finished analyses had to be re-run once it surfaced (tissue assignment 33% →
 
 Register a dataset the first time you locate it. That is the moment the path,
 the id format and the join keys are all in front of you.
+
+**What an analysis made and a later run reads is a dataset too** — a trained
+model (`kind="model"`), a screen's read-out, the labels a training used. They
+are not figures or tables, and Runs holds records, not outputs: registered
+nowhere, they are found again by searching a server. Register them when the
+run that made them finishes.
 
 {stub_pipelines}
 

@@ -309,7 +309,9 @@ def list_servers(state: State, *, active_only: bool = True, resolve=None) -> lis
             if str(s.get("alias")) in others else s
             for s in servers]
     servers.sort(key=lambda s: s.get("alias", ""))
-    return servers
+    # The text a replacement displaced is read with get_server: this listing
+    # is what every session-start briefing carries, for every machine.
+    return [_without_kept_notes(s) for s in servers]
 
 
 def switched_off(state: State) -> list[str]:
@@ -368,22 +370,28 @@ def update_server(
     polite_max_cores_pct: int | None = None,
     notes: str | None = None,
     append_notes: bool = False,
+    replace_notes: bool = False,
     active: bool | None = None,
     port: int | None = None,
     same_machine_as: str | None = None,
     load_is_shared: bool | None = None,
 ) -> dict:
-    """Amend a registered server. `notes` REPLACES the notes; with
-    `append_notes=True` it is added as a new dated line under what is there —
-    measured facts about a machine accumulate after registration (a warm-up
-    that looks like a slow API, a loopback-only service), and re-sending the
-    whole text to add one line is how the previous lines get lost (feedback
-    c239b8f55a62)."""
+    """Amend a registered server. With `append_notes=True`, `notes` is added as
+    a new dated line under what is there — measured facts about a machine
+    accumulate after registration (a warm-up that looks like a slow API, a
+    loopback-only service), and re-sending the whole text to add one line is
+    how the previous lines get lost (feedback c239b8f55a62). Without it,
+    `notes` is the whole new text, and is written only if it loses none of the
+    lines there now, or with `replace_notes=True` (`_notes_fields`)."""
     path = _server_path(state, alias)
     existing = state.backend.get_doc(path)
     if existing is None:
         raise NotFound(f"server {alias!r} not registered")
     fields: dict = {"updated_at": now_iso()}
+    if notes is not None:
+        # First, so a refusal leaves the whole call unwritten.
+        fields.update(_notes_fields(existing.get("notes"), notes, append=append_notes,
+                                    replace=replace_notes, what=f"server {alias!r}"))
     if host is not None: fields["host"] = host
     if user is not None: fields["user"] = user
     if cores is not None: fields["cores"] = cores
@@ -396,8 +404,6 @@ def update_server(
         if not (1 <= polite_max_cores_pct <= 100):
             raise ValueError("polite_max_cores_pct must be in [1, 100]")
         fields["polite_max_cores_pct"] = polite_max_cores_pct
-    if notes is not None:
-        fields["notes"] = _append_notes(existing.get("notes"), notes) if append_notes else notes
     if active is not None: fields["active"] = active
     if load_is_shared is not None: fields["load_is_shared"] = bool(load_is_shared)
     if port is not None:
@@ -417,9 +423,54 @@ def _append_notes(current: str | None, addition: str) -> str:
     return f"{current.rstrip()}\n{line}" if current and current.strip() else line
 
 
+NOTES_KEPT = "notes_previous"
+
+
+def _without_kept_notes(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k != NOTES_KEPT} if NOTES_KEPT in row else row
+
+
+def _notes_fields(current: str | None, notes: str, *, append: bool, replace: bool,
+                  what: str) -> dict:
+    """What a `notes=` argument writes, or why it writes nothing.
+
+    Notes here are measured facts added a paragraph at a time by sessions
+    months apart, and the registry is the account's: one entry held 9,700
+    characters in twelve dated entries when `notes="<one new paragraph>"` left
+    that paragraph alone in the field and answered with success (feedback
+    cf9ae9c78321). Sending only the new paragraph is the reasonable thing to
+    do with a long note, which is why it is the mistake that gets made.
+
+    So text that would lose a line now there is not written unless the caller
+    says it is a replacement, and a replacement keeps the text it displaced in
+    `notes_previous` — one copy back, not a history. A rewrite that still
+    holds every line (a summary added on top, a line added below) loses
+    nothing and needs no flag."""
+    if append and replace:
+        raise ValueError("append_notes and replace_notes ask for two different things; pass one.")
+    current = current or ""
+    if append:
+        return {"notes": _append_notes(current, notes)}
+    lost = [line.strip() for line in current.splitlines()
+            if line.strip() and line.strip() not in notes]
+    if not lost:
+        return {"notes": notes}
+    if not replace:
+        dated = sum(1 for line in lost if re.match(r"\[?\d{4}-\d{2}-\d{2}", line))
+        raise ValueError(
+            f"NOT WRITTEN: {what} has {len(current)} characters of notes, and the text given "
+            f"leaves out {len(lost)} line(s) of them"
+            + (f", {dated} of them dated entries" if dated else "")
+            + ". `notes` is the whole new text, not an addition. To ADD under what is there, "
+            "pass append_notes=True (the date is put in front for you). To replace it all the "
+            "same, pass replace_notes=True: the text replaced is kept in `notes_previous`. "
+            "Nothing in this call was written.")
+    return {"notes": notes, NOTES_KEPT: current, "notes_replaced_at": now_iso()}
+
+
 def update_server_env(
     state: State, alias: str, env_name: str, *,
-    notes: str | None = None, append_notes: bool = False,
+    notes: str | None = None, append_notes: bool = False, replace_notes: bool = False,
     python_version: str | None = None, key_packages: list[str] | None = None,
     env_type: str | None = None, env_path: str | None = None,
 ) -> dict:
@@ -432,6 +483,10 @@ def update_server_env(
     if existing is None:
         raise NotFound(f"env {env_name!r} not registered on {alias!r}")
     fields: dict = {"updated_at": now_iso()}
+    if notes is not None:
+        fields.update(_notes_fields(existing.get("notes"), notes, append=append_notes,
+                                    replace=replace_notes,
+                                    what=f"env {env_name!r} on {alias!r}"))
     if env_type is not None:
         fields["env_type"] = _checked_env_type(env_type)
     kind = fields.get("env_type") or existing.get("env_type") or "conda"
@@ -441,8 +496,6 @@ def update_server_env(
         raise ValueError(
             f"env {env_name!r} has env_path {existing['env_path']!r}; a module "
             f"has none. Pass env_path=\"\" with env_type=\"module\" to drop it.")
-    if notes is not None:
-        fields["notes"] = _append_notes(existing.get("notes"), notes) if append_notes else notes
     if python_version is not None:
         fields["python_version"] = python_version
     if key_packages is not None:
@@ -512,7 +565,7 @@ def list_server_envs(state: State, alias: str) -> list[dict]:
     if state.backend.get_doc(_server_path(state, alias)) is None:
         raise NotFound(f"server {alias!r} not registered")
     pairs = state.backend.list_collection(_envs_col(state, alias))
-    envs = [data for _, data in pairs]
+    envs = [_without_kept_notes(data) for _, data in pairs]
     envs.sort(key=lambda e: e.get("env_name", ""))
     return envs
 

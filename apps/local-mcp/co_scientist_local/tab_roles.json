@@ -107,7 +107,7 @@
       "key": "datasets",
       "label": "Datasets",
       "role": "Which data is on which server, at what path, keyed how, and what it joins to. The map the analyses run against.",
-      "holds": "dataset registrations pointing at server paths",
+      "holds": "dataset registrations pointing at server paths: data that was received, and what an analysis made that a later run reads (a trained model, an intermediate table)",
       "not": "the files themselves; the machines (Servers registry)",
       "tools": [
         "register_dataset",

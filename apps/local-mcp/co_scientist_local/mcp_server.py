@@ -1549,6 +1549,29 @@ def build_mcp(state: State) -> FastMCP:
             status=status, sources=sources, follows=follows)
 
     @mcp.tool()
+    def replace_in_study(
+        study_id: str, old: str, new: str, count: int | None = 1,
+    ) -> dict[str, Any]:
+        """Replace `old` with `new` in a study's html WITHOUT re-sending the
+        document — a corrected number, a reworded paragraph, a section added.
+        Exact match or fail: `old` must occur exactly `count` times (default
+        1; give more context to disambiguate, or count=None for every
+        occurrence), and a failure names the count found.
+
+        To ADD a section, replace the tag it goes before with the section and
+        that tag: `old="</main>", new="<section>…</section></main>"`.
+        Re-sending a 60 KB study to add one section is how a digit in a table
+        changes with nothing saying so.
+
+        The sources are NOT stamped as read (that is `update_study(html=…)`,
+        which rewrites the tables): a study that was out of date stays marked.
+        The reply carries `replaced`, a clipped `contexts` snippet round each
+        replacement, and `warnings` when the edit left the page with a static
+        problem it did not have before (an unclosed tag) or a published copy
+        behind. Look at the page with `preview_study` after a larger edit."""
+        return _studies.replace_in_study(state, study_id, old=old, new=new, count=count)
+
+    @mcp.tool()
     def mark_study_published(study_id: str, url: str | None) -> dict[str, Any]:
         """Record the standalone copy of a study — the URL it was also
         published at (`publish_page`, or any host's page) — or forget it with
@@ -2947,7 +2970,10 @@ def build_mcp(state: State) -> FastMCP:
 
         `add_server` says which machines exist; this says which data is on them.
         `server_alias=None` means local. `kind`: expression_matrix | annotation |
-        genome | metadata | reads | variants | alignment | phenotype | other.
+        genome | metadata | reads | variants | alignment | phenotype | model |
+        other. `model` is what an analysis MADE and a later run reads — a
+        trained adapter, a checkpoint: register those too, they are the files
+        nobody can find again.
 
         `id_convention` must carry a REAL example, not a description —
         "Glyma.01G000100 (Wm82.a4 gene ids)", not "soybean gene ids". Four
@@ -2959,7 +2985,10 @@ def build_mcp(state: State) -> FastMCP:
             [{"dataset": "sl-gff", "key": "gene_id", "joins": true},
              {"dataset": "sl-gff", "joins": false,
               "note": "quantified on a separate assembly — cannot be linked"}]
-        The negative entry is the one that saves the half-day."""
+        The negative entry is the one that saves the half-day. A name in
+        `joins_with` that no dataset is registered under comes back in
+        `joins_with_unregistered` with a warning: register it, or correct the
+        name."""
         return _datasets.register_dataset(
             state, name=name, path=path, kind=kind, server_alias=server_alias,
             id_convention=id_convention, joins_with=joins_with,
@@ -2982,8 +3011,9 @@ def build_mcp(state: State) -> FastMCP:
 
     @mcp.tool()
     def get_dataset(name: str) -> dict[str, Any]:
-        """One dataset record."""
-        return _datasets.get_dataset(state, name)
+        """One dataset record. `joins_with_unregistered`, when present, names
+        the datasets its join records point at that are not registered."""
+        return _datasets.read_dataset(state, name)
 
     @mcp.tool()
     def update_dataset(
@@ -3069,6 +3099,7 @@ def build_mcp(state: State) -> FastMCP:
         port: int | None = None,
         same_machine_as: str | None = None,
         load_is_shared: bool | None = None,
+        replace_notes: bool = False,
     ) -> dict[str, Any]:
         """Amend a registered server — EVERY field `add_server` takes can be
         corrected here, so a wrong or changed spec is fixed on the entry and
@@ -3085,14 +3116,19 @@ def build_mcp(state: State) -> FastMCP:
 
         `notes` holds MEASURED facts about the machine (egress speed, a
         warm-up that looks like a slow API, a loopback-only service and its
-        tunnel command) — they accumulate, so `append_notes=True` adds a dated
-        line under what is there instead of replacing it. Machine facts go
-        HERE, never in project memory."""
+        tunnel command) — they accumulate, so to add one pass
+        `notes="<the new fact>", append_notes=True`: it goes under what is
+        there, with the date in front. Without that flag `notes` is the WHOLE
+        new text. If it would lose a line that is there now, the call answers
+        NOT WRITTEN and changes nothing; `replace_notes=True` replaces it all
+        the same and keeps the text replaced in `notes_previous` (one copy
+        back; `get_server` shows it). Machine facts go HERE, never in project
+        memory."""
         out = _servers.update_server(
             state, alias, host=host, user=user, cores=cores,
             polite_max_cores_pct=polite_max_cores_pct,
             default_workdir=default_workdir, active=active,
-            notes=notes, append_notes=append_notes,
+            notes=notes, append_notes=append_notes, replace_notes=replace_notes,
             memory_gb=memory_gb, gpus=gpus, ssh_key=ssh_key, conda_root=conda_root,
             port=port, same_machine_as=same_machine_as,
             load_is_shared=load_is_shared,
@@ -3147,13 +3183,18 @@ def build_mcp(state: State) -> FastMCP:
         alias: str, env_name: str, notes: str | None = None, append_notes: bool = False,
         python_version: str | None = None, key_packages: list[str] | None = None,
         env_type: str | None = None, env_path: str | None = None,
+        replace_notes: bool = False,
     ) -> dict[str, Any]:
-        """Amend a registered env: `notes` (replace, or `append_notes=True` for a
-        dated line under the existing text), `python_version`, `key_packages`,
-        `env_type`, and `env_path` — the absolute path of the env's folder,
-        which a venv needs before `submit_remote_job` can activate it."""
+        """Amend a registered env: `notes` (with `append_notes=True`, a dated
+        line under the existing text; without it the whole new text, written
+        only if it loses no line there now or with `replace_notes=True`, which
+        keeps the text replaced in `notes_previous`), `python_version`,
+        `key_packages`, `env_type`, and `env_path` — the absolute path of the
+        env's folder, which a venv needs before `submit_remote_job` can
+        activate it."""
         return _servers.update_server_env(
             state, alias, env_name, notes=notes, append_notes=append_notes,
+            replace_notes=replace_notes,
             python_version=python_version, key_packages=key_packages,
             env_type=env_type, env_path=env_path)
 

@@ -33,6 +33,7 @@ a "mark as stale" button is the same memory that already failed.
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
 
 from ..backends.base import NotFound
 from ..state import State
@@ -196,16 +197,88 @@ def _collapsed_preformatted(html: str, css: str) -> list[str]:
     return out
 
 
-def _size_on_inline(html: str, css: str) -> list[str]:
-    """`width`/`height` on an element that is inline, where both do nothing."""
+_LAYS_OUT_CHILDREN = re.compile(r"\bdisplay\s*:\s*(inline-)?(flex|grid)\b", re.I)
+_VOID_TAGS = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input",
+                        "link", "meta", "source", "track", "wbr"))
+
+
+class _InlineWithParent(HTMLParser):
+    """Each inline element of a document with the element it sits directly in."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._open: list[tuple[str, dict]] = []
+        self.found: list[tuple[str, dict, tuple[str, dict] | None]] = []
+
+    def handle_starttag(self, tag, attrs):
+        given = {k: (v or "") for k, v in attrs}
+        if tag in _INLINE_TAGS:
+            self.found.append((tag, given, self._open[-1] if self._open else None))
+        if tag not in _VOID_TAGS:
+            self._open.append((tag, given))
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in _INLINE_TAGS:
+            self.found.append((tag, {k: (v or "") for k, v in attrs},
+                               self._open[-1] if self._open else None))
+
+    def handle_endtag(self, tag):
+        for at in range(len(self._open) - 1, -1, -1):
+            if self._open[at][0] == tag:
+                del self._open[at:]
+                return
+
+
+def _container_rules(css: str, tag: str, given: dict) -> str:
+    """The CSS that reaches a CONTAINER, read narrowly.
+
+    `_rules_for` is loose on purpose: calling an element styled when it is not
+    only misses a warning. Used for a parent it would do the opposite of what
+    is wanted — one `div.row { display: flex }` anywhere would make every div
+    a flex container and excuse every sized span on the page. So a rule
+    counts here only if a selector ENDS in this element: one of its classes,
+    its id, or its bare tag."""
+    names = given.get("class", "").split()
+    ident = given.get("id", "").strip()
     out = []
-    for tag, attrs in re.findall(r"<(" + "|".join(_INLINE_TAGS) + r")\b([^>]*)>",
-                                 html, re.I):
-        style = re.search(r'style\s*=\s*"([^"]*)"', attrs, re.I)
-        names = _class_names(attrs)
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        for selector in selectors.split(","):
+            last = re.split(r"[\s>+~]+", selector.strip())[-1]
+            last = re.sub(r"::?[\w-]+(\([^)]*\))?", "", last)      # :hover, ::before
+            parts = re.findall(r"[.#]?[\w-]+", last)
+            if not parts:
+                continue
+            if all((p.startswith(".") and p[1:] in names)
+                   or (p.startswith("#") and p[1:] == ident)
+                   or (p[0] not in ".#" and p.lower() == tag)
+                   for p in parts):
+                out.append(body)
+                break
+    return " ".join(out)
+
+
+def _size_on_inline(html: str, css: str) -> list[str]:
+    """`width`/`height` on an element that is inline, where both do nothing.
+
+    Not the child of a flex or grid container: that is laid out as a block
+    whatever its tag, so its width applies (feedback 7f8eab6ba078 — twelve
+    wrong warnings on one bar chart, on a machine where this check is the only
+    one there is)."""
+    out = []
+    reader = _InlineWithParent()
+    try:
+        reader.feed(html)
+        reader.close()
+    except Exception:  # noqa: BLE001 — a document the parser gives up on is not this check's finding
+        pass
+    for tag, given, parent in reader.found:
+        names = given.get("class", "").split()
         rules = _rules_for(css, names, tag.lower())
-        reaching = (style.group(1) if style else "") + " " + rules
+        reaching = given.get("style", "") + " " + rules
         if not re.search(r"\b(width|height)\s*:", reaching):
+            continue
+        if parent is not None and _LAYS_OUT_CHILDREN.search(
+                parent[1].get("style", "") + " " + _container_rules(css, parent[0], parent[1])):
             continue
         if re.search(r"\bdisplay\s*:\s*(block|inline-block|flex|inline-flex|grid|"
                      r"inline-grid|table|table-cell)", reaching):
@@ -363,6 +436,60 @@ def update_study(
             fields["sources"] = [{**s, "seen_at": now} for s in (doc.get("sources") or [])]
     state.backend.update_doc(_study_path(state, study_id), fields)
     out = {**doc, **fields, "dashboard_url": state.dashboard_url("study")}
+    _warn_published_behind(out)
+    return out
+
+
+# How much of a replacement a reply shows on each side of the middle it cuts.
+_EDIT_SHOWN = 280
+
+
+def replace_in_study(state: State, study_id: str, *, old: str, new: str,
+                     count: int | None = 1) -> dict:
+    """A partial edit of a study's html: `old` becomes `new`, exact match or
+    nothing (see util.exact_replace), without the document being sent.
+
+    A study grows with the conversation — one went from nothing to 66,061
+    characters in three days — and `update_study(html=…)` takes all of it, so
+    adding a section meant re-typing 66 KB, where one wrong character changes
+    the document and nothing says so (feedback 91cdbd57bb87). A section is
+    added by replacing the tag it goes before with itself and that tag.
+
+    Unlike `update_study(html=…)` this does NOT stamp the sources as read:
+    rewriting the tables is what makes a study current, and changing a passage
+    is not that. What the edit BROKE is reported — a static problem the
+    document did not have before it — because half a tag is what a partial
+    edit of html gets wrong."""
+    from ..util import replace_with_contexts
+    doc = _require(state, study_id)
+    blob = state.backend.get_blob(doc.get("blob_path") or "")
+    if not blob:
+        raise ValueError(f"study {study_id!r} has no html to edit; write it with update_study(html=…)")
+    try:
+        before = blob.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(
+            f"study {study_id!r} is not stored as UTF-8 text, so a passage of it cannot be "
+            "replaced safely; rewrite it with update_study(html=…)") from None
+    after, replaced, contexts = replace_with_contexts(before, old, new, count)
+    state.backend.put_blob(doc["blob_path"], after.encode("utf-8"))
+    now = now_iso()
+    fields = {"updated_at": now, "html_updated_at": now, "size_bytes": len(after.encode("utf-8"))}
+    state.backend.update_doc(_study_path(state, study_id), fields)
+
+    def shown(context: str) -> str:
+        if len(context) <= 2 * _EDIT_SHOWN + 40:
+            return context
+        return f"{context[:_EDIT_SHOWN]} … {context[-_EDIT_SHOWN:]}"
+
+    out = {**{k: v for k, v in doc.items() if k != "blob_path"}, **fields,
+           "replaced": replaced, "contexts": [shown(c) for c in contexts],
+           "dashboard_url": state.dashboard_url("study")}
+    had = set(static_checks(before))
+    broke = [p for p in static_checks(after) if p not in had]
+    if broke:
+        out["warnings"] = [f"this edit left the page with a problem it did not have: {p}"
+                           for p in broke]
     _warn_published_behind(out)
     return out
 
