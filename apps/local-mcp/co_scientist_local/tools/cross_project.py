@@ -29,10 +29,9 @@ Three properties hold it together:
 """
 from __future__ import annotations
 
-import dataclasses
 
 from ..backends.base import NotFound
-from ..state import State
+from ..state import State, with_changes
 from . import materials as _materials
 from . import papers as _papers
 
@@ -92,9 +91,12 @@ def _project_doc(state: State, project_id: str) -> dict:
 
 
 def reading_view(state: State, project_id: str) -> State:
-    """A State pointed at another of the user's projects, writes disabled."""
+    """A State pointed at another of the user's projects, writes disabled.
+
+    `state` is the stand-in in the stdio program (`StateLater`), so the copy is
+    made with `with_changes`, which takes it; `dataclasses.replace` does not."""
     _project_doc(state, project_id)
-    return dataclasses.replace(
+    return with_changes(
         state,
         project_id=project_id,
         backend=_ReadOnlyBackend(state.backend, project_id),

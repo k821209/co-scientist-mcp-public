@@ -16,6 +16,7 @@ import os
 import sys
 import threading
 import time
+import dataclasses
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable
 
@@ -137,8 +138,11 @@ class StateLater:
     is not, because nothing changes it short of a restart.
 
     Only attribute reads and writes are passed on. It is not a dataclass, so
-    `dataclasses.replace` does not take it: the hosted server, which does
-    that, builds a real State for each caller.
+    `dataclasses.replace` does not take it — a copy with something changed is
+    made with `with_changes`, below, and by nothing else: the cross-project
+    readers copied it by hand and answered "replace() should be called on
+    dataclass instances" in every stdio session for a day (2026-12-22 to 23,
+    feedback bc013a3df81e), while their tests, which hold a real State, passed.
     """
 
     _OWN = ("_make", "_why", "_then", "_final", "_say", "_clock", "_retry_after",
@@ -240,3 +244,16 @@ class StateLater:
         if state is None:
             return "<StateLater: not signed in yet>"
         return f"<StateLater: project {state.project_id}>"
+
+
+def with_changes(state: "State | StateLater", **changes) -> State:
+    """A copy of the session's state with these fields changed — another
+    project, a backend that refuses writes. The one way to make such a copy.
+
+    It takes the stand-in as well as a State: for a `StateLater` it waits for
+    the sign-in like any other read, and raises `NotSignedIn` with the reason
+    when there is none. The state given is not changed."""
+    real = state
+    while isinstance(real, StateLater):       # one inside another, in a test
+        real = real.resolve()
+    return dataclasses.replace(real, **changes)
