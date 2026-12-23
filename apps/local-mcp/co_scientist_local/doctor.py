@@ -91,6 +91,11 @@ def checks() -> list[dict]:
          "programs": ("ffmpeg",), "needed": "required", "feature": "video",
          "install": "Debian/Ubuntu: sudo apt install -y ffmpeg · macOS: brew install ffmpeg",
          "why": "chunk joins, last-frame extraction, every video pipeline step"},
+        {"group": "video (/video-*)", "what": "ffprobe", "ok": bool(shutil.which("ffprobe")),
+         "programs": ("ffprobe",), "needed": "recommended", "feature": "video",
+         "install": "Debian/Ubuntu: sudo apt install -y ffmpeg · macOS: brew install ffmpeg (ffprobe comes with it)",
+         "why": "measuring a video file's length and frame rate when it is added or replaced — "
+                "without it add_video leaves duration_s and fps empty and says so"},
         {"group": "video (/video-*)", "what": "vh (python module)", "ok": _mod("vh"),
          "programs": (), "needed": "required", "feature": "video",
          "install": "git clone https://github.com/k821209/co-scientist-video-harness.git ~/co-scientist-video-harness && "

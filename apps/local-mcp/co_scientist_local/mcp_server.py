@@ -4781,7 +4781,13 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         (+ optional .srt/.ass sidecars); `aspect_ratio` is "16:9" (default) or
         "9:16". Shown in the dashboard's Video tab (admin). Returns the video doc.
         `overwrite=True` on an existing video_id replaces the file and only the
-        fields you pass — description/fps/duration/aspect stay, rows stay.
+        fields you pass — description and aspect stay, rows stay.
+
+        `duration_s` and `fps` belong to the FILE. With a new file they are
+        what you pass, else what ffprobe measures from `local_path`, else null
+        with the reason in `not_measured` — never the earlier file's, so a
+        length that did not move after a rebuild means the file did not
+        change, not that nobody looked. With no new file they stay.
 
         A video made of CHUNK ROWS gets its joined file on the SAME video —
         `join_video_chunks`, or this call with its `video_id` and
@@ -4993,7 +4999,9 @@ def _register_video_tools(mcp: FastMCP, state: State) -> None:
         With `local_path`: you already joined it (your own concat, a
         crossfade, a mix) — this stores that file as the joined result.
         Either way `joined_from` (chunk versions) is recorded so the tab
-        shows the result as behind the moment a chunk is regenerated."""
+        shows the result as behind the moment a chunk is regenerated, and
+        the video's `duration_s` and `fps` are measured from the joined file
+        (null with `not_measured` when they could not be)."""
         return _videos.join_video_chunks(
             state, video_id, output_path=output_path, reencode=reencode,
             local_path=local_path)

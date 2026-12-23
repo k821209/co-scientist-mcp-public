@@ -43,6 +43,90 @@ def _blob_path(state: State, video_id: str, ext: str) -> str:
     return state.project_path("videos", f"{video_id}.{ext}")
 
 
+_FFPROBE_INSTALL = ("ffprobe is not on PATH on this machine — install it, it comes with ffmpeg "
+                    "(Debian/Ubuntu: sudo apt install -y ffmpeg · macOS: brew install ffmpeg)")
+_OF_THE_FILE = ("duration_s", "fps")
+
+
+def measure_video(path: str | pathlib.Path, _runner=None) -> tuple[dict, dict]:
+    """The length and frame rate of a video file, read with ffprobe.
+
+    Returns `(values, missing)`: `values` holds `duration_s` and `fps` where
+    they could be read, `missing` holds a reason for each that could not. A
+    value that could not be read is absent — never zero, never a guess: these
+    two fields are what tells one build of a video from another (feedback
+    5bfcf9c22e63)."""
+    import json
+    import shutil
+    import subprocess
+
+    def nothing(why: str) -> tuple[dict, dict]:
+        return {}, {name: why for name in _OF_THE_FILE}
+
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None and _runner is None:
+        return nothing(_FFPROBE_INSTALL)
+    cmd = [ffprobe or "ffprobe", "-v", "error", "-select_streams", "v:0",
+           "-show_entries", "stream=avg_frame_rate:format=duration", "-of", "json", str(path)]
+    try:
+        if _runner is not None:
+            code, out = _runner(cmd)
+        else:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            code, out = proc.returncode, proc.stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        return nothing(f"ffprobe could not be run on the file ({type(exc).__name__})")
+    if code != 0:
+        return nothing(f"ffprobe could not read the file (exit {code})")
+    try:
+        told = json.loads(out or "")
+    except ValueError:
+        return nothing("ffprobe's answer about the file could not be read")
+    if not isinstance(told, dict):
+        return nothing("ffprobe's answer about the file could not be read")
+
+    values: dict = {}
+    missing: dict = {}
+    try:
+        seconds = float((told.get("format") or {}).get("duration"))
+    except (TypeError, ValueError):
+        seconds = 0.0
+    if seconds > 0:
+        values["duration_s"] = round(seconds, 3)
+    else:
+        missing["duration_s"] = "ffprobe gave no length for the file"
+    streams = told.get("streams") or []
+    rate = str((streams[0] or {}).get("avg_frame_rate") or "") if streams else ""
+    try:
+        num, _, den = rate.partition("/")
+        per_second = float(num) / float(den or 1)
+    except (ValueError, ZeroDivisionError):
+        per_second = 0.0
+    if per_second > 0:
+        values["fps"] = round(per_second, 3)
+    else:
+        missing["fps"] = ("the file has no picture stream" if not streams
+                          else "ffprobe gave no frame rate for the file")
+    return values, missing
+
+
+def _of_a_new_file(path: pathlib.Path | None, given: dict, *, why_unread: str = "") -> tuple[dict, dict]:
+    """`duration_s` and `fps` for a file that has just replaced a video's —
+    what the caller gave, else what the file measures, else None. Never what
+    the earlier file had. Returns the two fields and, for each left empty, why.
+    `path` None: the file could not be read here, for the reason given."""
+    fields = {name: given.get(name) for name in _OF_THE_FILE}
+    if all(v is not None for v in fields.values()):
+        return fields, {}
+    measured, missing = measure_video(path) if path is not None else (
+        {}, {name: why_unread for name in _OF_THE_FILE})
+    for name in _OF_THE_FILE:
+        if fields[name] is None:
+            fields[name] = measured.get(name)
+    return fields, {name: missing.get(name) or "it was not measured"
+                    for name in _OF_THE_FILE if fields[name] is None}
+
+
 def add_video(
     state: State,
     *,
@@ -67,12 +151,18 @@ def add_video(
     (16:9 long-form, 9:16 Shorts). Returns the video doc.
 
     `overwrite=True` on an existing `video_id` replaces the FILE and only
-    the metadata you pass: `description`, `fps`, `duration_s`,
-    `aspect_ratio` left out stay as they were, and chunk rows, comments and
-    the video's other fields are kept (feedback 0612ed724352 — they used to
-    be reset). On a video with chunk rows the new file is recorded as the
-    JOINED result (`joined_from` = the rows' versions), the same as
-    `join_video_chunks(local_path=)`.
+    the metadata you pass: `description` and `aspect_ratio` left out stay as
+    they were, and chunk rows, comments and the video's other fields are kept
+    (feedback 0612ed724352 — they used to be reset). On a video with chunk
+    rows the new file is recorded as the JOINED result (`joined_from` = the
+    rows' versions), the same as `join_video_chunks(local_path=)`.
+
+    `duration_s` and `fps` are the FILE's, so with a new file they are never
+    the earlier file's: what you pass, else what ffprobe measures from
+    `local_path`, else None — and then the reply carries `not_measured` with
+    the reason for each (feedback 5bfcf9c22e63: the old length stayed on a
+    rebuilt file, and it is the field a project compares to tell the builds
+    apart). With no new file they stay as they were.
     """
     if not title or not title.strip():
         raise ValueError("title is required")
@@ -87,12 +177,25 @@ def add_video(
     keep = existing or {}
 
     mp4_blob = blob_path
+    local_file: pathlib.Path | None = None
     if local_path:
         p = pathlib.Path(local_path).expanduser()
         if not p.is_file():
             raise FileNotFoundError(f"video file not found: {local_path}")
+        local_file = p
         mp4_blob = _blob_path(state, vid, p.suffix.lstrip(".") or "mp4")
         state.backend.put_blob(mp4_blob, p.read_bytes())
+    # A file this call brought: uploaded now, or a stored one other than the
+    # video already had. Only then are the length and frame rate in question.
+    new_file = local_file is not None or (blob_path is not None and blob_path != keep.get("blob_path"))
+    if new_file:
+        of_the_file, not_measured = _of_a_new_file(
+            local_file, {"fps": fps, "duration_s": duration_s},
+            why_unread="the file was named by its stored path, so it was not read here — pass the value")
+    else:
+        of_the_file = {"fps": fps if fps is not None else keep.get("fps"),
+                       "duration_s": duration_s if duration_s is not None else keep.get("duration_s")}
+        not_measured = {}
 
     def _sidecar(local: str | None, ext: str, keep: str | None) -> str | None:
         if not local:
@@ -114,8 +217,8 @@ def add_video(
         "srt_blob_path": _sidecar(srt_local_path, "srt", keep.get("srt_blob_path")),
         "ass_blob_path": _sidecar(ass_local_path, "ass", keep.get("ass_blob_path")),
         "aspect_ratio": aspect_ratio or keep.get("aspect_ratio") or "16:9",
-        "fps": fps if fps is not None else keep.get("fps"),
-        "duration_s": duration_s if duration_s is not None else keep.get("duration_s"),
+        "fps": of_the_file["fps"],
+        "duration_s": of_the_file["duration_s"],
         "created_at": keep.get("created_at", now),
         "updated_at": now,
     }
@@ -131,6 +234,9 @@ def add_video(
             doc["joined_at"] = now
             doc["join_requested_at"] = None
     state.backend.set_doc(path, doc)
+    if not_measured:
+        # Said in the reply, not stored: the empty field is the record.
+        return {**doc, "not_measured": not_measured}
     return doc
 
 
@@ -900,7 +1006,7 @@ def join_video_chunks(
         if not p.is_file():
             raise FileNotFoundError(f"joined file not found: {local_path}")
         return _store_joined(state, video_id, p.read_bytes(), chunks, how="provided",
-                             missing=missing, local_path=str(p))
+                             missing=missing, local_path=str(p), of_the_file=_of_a_new_file(p, {}))
     del video
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None and _runner is None:
@@ -937,16 +1043,22 @@ def join_video_chunks(
         if code != 0 or not out.is_file():
             return {"error": f"ffmpeg failed ({attempts}): {log}"}
         data = out.read_bytes()
+        of_the_file = _of_a_new_file(out, {})      # while the joined file is still here
         if output_path:
             dest = pathlib.Path(output_path).expanduser()
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
     return _store_joined(state, video_id, data, chunks, how=attempts[-1][0],
-                         missing=missing, local_path=output_path)
+                         missing=missing, local_path=output_path, of_the_file=of_the_file)
 
 
 def _store_joined(state: State, video_id: str, data: bytes, chunks: list[dict], *,
-                  how: str, missing: list, local_path: str | None) -> dict:
+                  how: str, missing: list, local_path: str | None,
+                  of_the_file: tuple[dict, dict]) -> dict:
+    """`of_the_file`: the joined file's length and frame rate and, for each
+    that could not be measured, why — the video takes them, or None, never
+    what its earlier file had."""
+    measured, not_measured = of_the_file
     blob = _blob_path(state, video_id, "mp4")
     state.backend.put_blob(blob, data)
     joined_from = [{"n": int(c["n"]), "version": int(c.get("version", 1))} for c in chunks]
@@ -956,11 +1068,16 @@ def _store_joined(state: State, video_id: str, data: bytes, chunks: list[dict], 
         "joined_at": now_iso(),
         "join_requested_at": None,
         "updated_at": now_iso(),
+        **measured,
     }
     state.backend.update_doc(_video_path(state, video_id), fields)
-    return {
+    out = {
         "video_id": video_id, "blob_path": blob, "chunks": len(chunks),
         "joined_from": joined_from, "how": how, "bytes": len(data),
         "skipped_without_file": missing,
         "local_path": local_path,
+        **measured,
     }
+    if not_measured:
+        out["not_measured"] = not_measured
+    return out
