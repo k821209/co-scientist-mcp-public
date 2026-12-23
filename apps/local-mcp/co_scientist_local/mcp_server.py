@@ -1192,6 +1192,9 @@ def build_mcp(state: State) -> FastMCP:
 
         `papers` is the slugs of the papers a file is tagged as used in — the
         `#paper` chips on the Materials tab; an untagged file has none.
+        `papers_via_connector`, where it appears, names the tags an agent put
+        on through the Claude-app connector; a tag you set or take off with
+        `update_material` is no longer one of them.
         `paper=<slug>` lists only the files tagged with that paper, which in a
         project with several papers is the way to ask "what does this one
         draw on?". A slug that is no paper of the project is an error, not an

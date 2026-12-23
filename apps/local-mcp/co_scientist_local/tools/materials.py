@@ -103,6 +103,21 @@ def tags_of(doc: dict) -> list[str]:
     return _slugs(doc.get("papers"))
 
 
+# Which of those tags the connector put on: a sorted list of slugs, kept on
+# the record as `papers_via_connector`. The connector may take such a tag off
+# again and no other (feedback 87c2cb9452d3). A tag a session or the dashboard
+# sets or takes off leaves the list — it stands on their word from then on.
+VIA_CONNECTOR = "papers_via_connector"
+
+
+def tags_via_connector(doc: dict) -> list[str]:
+    """The tags on a stored material that the connector put on. A slug in the
+    mark that is not a tag any more is not one: a dashboard tab from before
+    the mark existed takes a tag off without touching it."""
+    tags = set(tags_of(doc))
+    return [s for s in _slugs(doc.get(VIA_CONNECTOR)) if s in tags]
+
+
 def _papers_of_project(state: State) -> list[str]:
     return sorted(slug for slug, _ in state.backend.list_collection(
         state.project_path("papers")))
@@ -126,11 +141,13 @@ def _checked(state: State, given) -> list[str]:
     return wanted
 
 
-def tag_papers(state: State, material_id: str, *, add=None, remove=None) -> list[str]:
+def tag_papers(state: State, material_id: str, *, add=None, remove=None,
+               _connector: bool = False) -> list[str]:
     """Add and take off paper tags on one material; returns the tags it has
-    afterwards. Only `papers` is written, and only when it changes — the
+    afterwards. Only the tags are written, and only when they change — the
     file's own date stays the date of the file."""
-    return update_material(state, material_id, add_papers=add, remove_papers=remove)["papers"]
+    return update_material(state, material_id, add_papers=add, remove_papers=remove,
+                           _connector=_connector)["papers"]
 
 
 def add_material(
@@ -209,7 +226,7 @@ def add_material(
 def update_material(
     state: State, material_id: str, *,
     ai_note: str | None = None, local_path: str | None = None,
-    add_papers=None, remove_papers=None,
+    add_papers=None, remove_papers=None, _connector: bool = False,
 ) -> dict:
     """Amend a material in place. `ai_note` sets/replaces the agent's metadata
     note; `local_path` replaces the FILE (new bytes, size, content type and
@@ -217,7 +234,11 @@ def update_material(
     `add_papers` / `remove_papers` add and take off paper tags, leaving the
     other tags as they are. The user's `user_note` is never read or modified
     here, so the agent can't clobber what the user wrote. Returns the updated
-    doc."""
+    doc.
+
+    `_connector` is set by the hosted connector and by nothing else: a tag it
+    adds is then marked as its own (`papers_via_connector`). Without it, a
+    tag named here — added or taken off — stops being the connector's."""
     adding, removing = _slugs(add_papers), _slugs(remove_papers)
     if ai_note is None and local_path is None and not adding and not removing:
         raise ValueError(
@@ -260,14 +281,23 @@ def update_material(
         fields["updated_at"] = now_iso()
     if tags != had:
         fields["papers"] = tags
+    was_via = tags_via_connector(existing)
+    if _connector:      # what it newly put on is its own; what was there is not
+        via = set(was_via) | (set(adding) - set(had))
+    else:               # put on by a session: the session's from then on
+        via = set(was_via) - set(adding)
+    via = sorted(via & set(tags))     # and a mark never outlives its tag
+    if via != _slugs(existing.get(VIA_CONNECTOR)):
+        fields[VIA_CONNECTOR] = via
     if not fields:      # every tag asked for was already there, or already off
         return {**existing, "papers": had}
     state.backend.update_doc(path, fields)
     after = {**existing, **fields, "papers": tags}
-    log_updated(state, {**after, "material_id": material_id},
-                [what for what, given in (("file", local_path), ("note", ai_note),
-                                          ("papers", True if tags != had else None))
-                 if given is not None])
+    changed = [what for what, given in (("file", local_path), ("note", ai_note),
+                                        ("papers", True if tags != had else None))
+               if given is not None]
+    if changed:         # whose a tag is, changing alone, is not an event
+        log_updated(state, {**after, "material_id": material_id}, changed)
     return after
 
 
@@ -290,7 +320,15 @@ def list_materials(state: State, *, paper: str | None = None) -> list[dict]:
                 f"paper {paper!r} not found in this project; its papers are: "
                 + (", ".join(known) if known else "none") + ".")
     pairs = state.backend.list_collection(_materials_collection(state))
-    mats = [{**data, "papers": tags_of(data)} for _, data in pairs]
+    mats = []
+    for _, data in pairs:
+        row = {**data, "papers": tags_of(data)}
+        # Which tags the connector put on — only where there are any.
+        via = tags_via_connector(data)
+        row.pop(VIA_CONNECTOR, None)
+        if via:
+            row[VIA_CONNECTOR] = via
+        mats.append(row)
     if paper is not None:
         mats = [m for m in mats if paper in m["papers"]]
     mats.sort(key=lambda m: m.get("created_at", ""), reverse=True)
