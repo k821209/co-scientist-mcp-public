@@ -432,6 +432,11 @@ def main() -> None:
         from .doctor import cli as _doctor_cli
         sys.exit(_doctor_cli(argv[1:]))
 
+    # From here this is the stdio program. Its stderr is a log the host may
+    # close or never read, and must not be able to end or stop it.
+    from . import quiet_stderr
+    quiet_stderr.install()
+
     if os.environ.get("CO_SCIENTIST_USE_MEMORY") == "1":
         state = _build_dev_state()
         print("co-scientist-local: in-memory (dev mode)", file=sys.stderr)
@@ -489,7 +494,11 @@ def main() -> None:
     else:
         _with_the_project(state)
         mcp = build_mcp(state)
-    mcp.run()
+    quiet_stderr.quiet_the_library()     # after the library set its own logging up
+    # No host keeps this program's stderr: an end by an exception leaves a
+    # record a later session can read (~/.co-scientist/mcp-last-exit.txt).
+    from . import last_exit
+    last_exit.watched(mcp.run)
 
 
 if __name__ == "__main__":
