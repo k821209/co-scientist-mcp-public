@@ -75,7 +75,13 @@ def checks() -> list[dict]:
         {"group": "study (preview_study)", "what": "a headless browser (Chrome or Chromium)",
          "ok": bool(find_browser()),
          "programs": tuple(b for b in _BROWSERS if not b.startswith("/")), "needed": "required",
-         "install": "Debian/Ubuntu: sudo apt install -y chromium (or install Google Chrome) · "
+         # Ubuntu has no `chromium` to apt-install (22.04, measured 2026-12-26:
+         # "Candidate: (none)"; `chromium-browser` is a shim for the snap), so
+         # the one line that was here for "Debian/Ubuntu" failed on Ubuntu.
+         "install": "Ubuntu (x86-64): wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"
+                    " && sudo apt install -y ./google-chrome-stable_current_amd64.deb · "
+                    "Ubuntu on ARM: sudo snap install chromium · "
+                    "Debian: sudo apt install -y chromium · "
                     "macOS: brew install --cask google-chrome",
          "why": "the only way a study page is seen before a person opens it; without it the "
                 "preview is static checks only, and images, fonts and overflow go unmeasured"},
