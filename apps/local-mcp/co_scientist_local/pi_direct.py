@@ -34,6 +34,7 @@ PI_DIRECT_TOOLS: tuple[str, ...] = (
     "compare_run_params",
     "count_open_user_comments",
     "generate_image",
+    "get_figure",
     "get_manuscript",
     "get_section",
     "get_paper_state",

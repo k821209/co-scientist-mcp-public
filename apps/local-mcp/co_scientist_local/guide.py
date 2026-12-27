@@ -1059,7 +1059,7 @@ Writing and revising
 - `/journal-requirements` — capture a journal's limits; `check_requirements` measures against them
 
 Readers — checks an author cannot run on their own text
-- `/paper-review [slug] [mode?]` — the science, as three reviewers
+- `/paper-review [slug] [mode?]` — the science, as three reviewers; and each sentence that cites a figure, against the figure
 - `/prose-review [slug]` — the prose, as the journal's copy editor, or as the office a report goes to
 - `/cold-read [slug] [section]` — a section read with nothing but itself; run before an abstract is called done
 - `/reviewer-frame-check` — a letter read with only what its recipient holds; run before a letter is final

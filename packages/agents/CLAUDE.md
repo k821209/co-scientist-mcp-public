@@ -3,12 +3,14 @@
 Each file is a Claude Code subagent definition, linked into a project's
 `.claude/agents/` on MCP startup (`agents_install.py`). They are READERS: a
 skill hands one a bundle and it reports what the text required from outside
-that bundle, or what its reader would not let stand. Four exist —
+that bundle, or what its reader would not let stand. Five exist —
 `reviewer-frame-check` (spawned by `/reviewer-frame-check` and `/cold-read`),
 the two `/prose-review` spawns by the kind of document (`journal-copyedit`
-for a manuscript, `report-copyedit` for a report, proposal or plan), and
+for a manuscript, `report-copyedit` for a report, proposal or plan),
 `paper-reviewer`, which `/paper-review` spawns three times side by side, one
-lens each, none seeing another's report.
+lens each, none seeing another's report, and `figure-reader`, which
+`/paper-review` spawns beside them to read each sentence that cites a figure
+against that figure's image.
 
 What a reader definition must have, and why:
 
@@ -20,7 +22,8 @@ What a reader definition must have, and why:
   to, and — where the finding is a sentence — the replacement sentence. A
   finding the reader cannot rewrite is one it did not understand.
   (A referee's finding is about the science, so in place of a rewrite it
-  carries what would settle it.)
+  carries what would settle it. The figure reader's may be settled on the
+  figure and not in the sentence, so it carries that too.)
 - **The closing blocks, in this order:** `--- PASSED ---` (so the caller can see
   the pass ran rather than stalled), `--- PATTERN ---` (a defect repeated nine
   times is one editing decision, not nine rows), `--- BUNDLE_NOTE ---` (what was
