@@ -559,6 +559,16 @@ with `list_slides(slug, deck_id, fields=["regions"])`, read its `note` (the
 user's hint about what it is and where it goes), and place it. Never tell the
 user an uploaded slide image is inaccessible.
 
+### 5f. Layered pictures — a scene from see-through layers
+
+`references/layers.md`: a generated picture with a transparent background is
+a cut-out, and several drawn against one base plate stack into a scene
+(`h.image_layers`) — for a build-up over consecutive slides, one base with one
+thing changed, or a cut-out on a tinted ground. Each layer is one image of
+the plan's allowance. Read it before asking `generate_image` for a
+transparent background: the layers have to be made a particular way to sit on
+each other, and the reply says whether the picture is really see-through.
+
 ### 5d–5e. What good looks like, and the AI-slide look
 
 `references/look.md`: the reference corpus of rendered exemplars (and how to

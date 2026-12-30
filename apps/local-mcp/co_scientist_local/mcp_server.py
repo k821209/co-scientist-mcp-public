@@ -4275,6 +4275,7 @@ def build_mcp(state: State) -> FastMCP:
         quality: str | None = None,
         input_image: str | None = None,
         mask: str | None = None,
+        background: str | None = None,
     ) -> dict[str, Any]:
         """Generate an image via the configured ImageGenerator (local or cloud-fn).
 
@@ -4311,13 +4312,40 @@ def build_mcp(state: State) -> FastMCP:
         full-body, or remove an object. An optional `mask` (same forms; a PNG
         whose transparent region is what gets regenerated) confines the edit.
         Editing is OpenAI-only.
+
+        `background="transparent"` asks for a picture with a SEE-THROUGH
+        ground — a layer for a slide (`h.image_layers` / `h.image_asset` in
+        slide code), which sits on any theme's ground with no white rectangle
+        round it. The hosted service draws it with a Gemini image model; a
+        session generating with its own key is refused. It is stored as an
+        asset (`asset_filename=`), never as a paper figure, and takes no
+        `mask`. With `input_image` the given picture is a REFERENCE the layer
+        is drawn against — pass the base plate so a layer keeps its framing —
+        and it is not edited. The layer has to be the SHAPE of the picture it
+        sits on, and that is the reference's real pixels, not the name it was
+        asked under: an ordinary picture asked at "16:9" comes back 1536x1024,
+        which is 3:2. So draw a base plate and its layers at "3:2" (or "1:1",
+        "2:3") — a layer asked at another shape than its reference is refused
+        before anything is sent, with the shape to ask for.
+
+        Read `transparency` in the reply: it is measured on the bytes that
+        came back, not taken from the request. `verdict` "ok" is a usable
+        layer; "opaque" (nothing see-through) and "empty" (nothing drawn) are
+        defects to regenerate; null means it could not be measured, and
+        `warnings` says so. Example — a base plate, then a layer over it:
+        `generate_image(prompt="soil cross-section, no plants",
+        slug="rice-roots", asset_filename="plate.png", aspect_ratio="3:2")`
+        then `generate_image(prompt="only the root system, same framing,
+        nothing else", slug="rice-roots", asset_filename="roots.png",
+        aspect_ratio="3:2", input_image="plate.png",
+        background="transparent")`.
         """
         return _images.generate_image(
             state, slug, prompt=prompt, figure_number=figure_number,
             asset_filename=asset_filename, aspect_ratio=aspect_ratio,
             model=model, caption=caption, overwrite=overwrite,
             apply_style=apply_style, quality=quality,
-            input_image=input_image, mask=mask,
+            input_image=input_image, mask=mask, background=background,
         )
 
     @mcp.tool()

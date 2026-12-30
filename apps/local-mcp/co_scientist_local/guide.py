@@ -562,7 +562,8 @@ and keeping the author's layout (`edit_graph`, not a full `write_graph`) —
 TOPICS['image-generation'] = """## Image generation
 
 `mcp__scivo__generate_image` routes through the Firebase Cloud
-Function (Cloud Run gen2) backed by OpenAI gpt-image-2.
+Function (Cloud Run gen2). The service picks the model: OpenAI's image model
+for an ordinary picture, a Gemini image model for a transparent one.
 
 **Plan gating** — the function enforces:
   - `plan_id="free"`   → HTTP 403 (`PermissionError` on the client).
@@ -588,6 +589,15 @@ the key names (not values). Don't put such tokens in project memory/settings.
 local file with `add_asset(local_path)`, and pull one back to disk with
 `get_asset(id_or_filename, dest_path)` so path-taking tools (ken_burns/montage)
 can consume it.
+
+`generate_image(..., background="transparent")` asks for a picture with a
+SEE-THROUGH ground — a layer for a slide, drawn by a Gemini image model on the
+hosted service. It is stored as an asset, never as a paper figure. The reply's
+`transparency` is measured on the picture that came back, not taken from the
+request: a `verdict` other than "ok" is not a usable layer, and a provider
+that ignored the option would otherwise hand back a well-formed opaque file
+that passes every other check. Stacking layers on a slide is `/paper-deck`
+(its layers reference).
 
 Free-tier users who want image generation do it OUTSIDE this MCP —
 wire up another image-gen MCP / built-in Claude Code tool with their

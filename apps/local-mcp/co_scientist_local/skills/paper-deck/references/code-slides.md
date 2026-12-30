@@ -102,6 +102,10 @@ HELPERS  (h.* — primitives)
                  height, fit="contain")
   h.image_figure([slide,] figure_number, *, left, top,    # paper figure
                  width, height, fit="contain")
+  h.image_asset([slide,] asset, *, left, top, width,      # generated asset,
+                height, fit="contain") -> (l, t, w, h)    # see-through kept
+  h.image_layers([slide,] [assets…], *, left, top,        # stacked in one box,
+                 width, height, fit="contain") -> (l, t, w, h)  # bottom first
   h.grid(*, sw, sh, cols=12, rows=6, ...) -> Grid         # design grid
        grid.cell(col, span=1, row=1, row_span=1) -> Cell  # (left,top,w,h)
                                                            # OR .left/.top/...
@@ -192,6 +196,8 @@ focus on actual layout:
 | `h.image_path([slide,] path, *, left, top, width, height, fit="contain")` | slide optional | Embed an image from a filesystem path. `slide` is optional (falls back to the snippet's bound slide); pass it explicitly for consistency with other helpers. |
 | `h.image_region([slide,] region_id, *, left, top, width, height, fit="contain")` | slide optional | Resolve `row.regions[id]` → embed that image. |
 | `h.image_figure([slide,] figure_number, *, left, top, width, height, fit="contain")` | slide optional | Resolve a paper figure → embed. |
+| `h.image_asset([slide,] asset, *, left, top, width, height, fit="contain")` | asset = filename or id | Place one asset `generate_image` stored (the paper's, then the project's). A see-through picture stays see-through. Returns the rectangle the picture took. |
+| `h.image_layers([slide,] assets, *, left, top, width, height, fit="contain")` | assets = list, bottom first | Stack assets in one box. Refuses pictures of different shapes and an opaque one above the bottom. Returns the rectangle. When and how: `layers.md`. |
 | `h.text(slide, content, *, left, top, width, height, palette, size_pt=20, color=None, font_name=None, bold=False, italic=False, align=None, anchor=None, line_spacing=1.22, autofit=True, min_pt=10, fonts=None)` | one-call textbox | DX helper: drops the 5-line `add_textbox + text_frame + paragraph + run + font` ceremony to a single call. `color` defaults to `palette["foreground"]`; pass `palette["muted"]` for captions, `palette["accent"]` for emphasis. Autofit-shrinks Korean-aware. `anchor=MSO_ANCHOR.MIDDLE`/`.BOTTOM` zeroes the top/bottom insets so centered text is symmetric. (todo 007 §D) |
 | `h.text_block(slide, *, lines, left, top, width, height=None, palette, fonts=None, size_pt=14, valign="middle", align=None, mono=False, font_name=None, line_spacing=1.15, fill=None, pad_pt=8, bold=False)` | `lines`: list of `str` \| `(text, color)` \| `{text, color?, bold?, size_pt?, align?, font_name?, line_spacing?}` | Multi-line text in a box — **omit `height` and the box sizes itself to its lines** (pass one only for a fixed cell) — vertically centered, with optional per-line color and an optional solid `fill` (RGBColor or palette key). When `fill` is set the text lives in that rect's own frame so box + text can't drift. Insets are never zero (`pad_pt` left/right, `pad_y_pt` top/bottom), so CJK text does not touch the edge; alignment defaults to left. `mono=True` → monospace (default `Consolas`). Use for code boxes / badges / table-like cells instead of overlaying a raw textbox on a rectangle. Unlike `h.vstack`/`h.callout` it does **not** auto-size — keeps the box you pass. (todo text-block) |
 | `h.grid(*, sw, sh, cols=12, rows=6, gutter=Pt(8), margin_x=Inches(0.6), margin_top=Inches(1.8), margin_bot=Inches(0.6), row_gap=Pt(8), row_h=None)` | — | Build a 12-col × 6-row design grid. Returns a `Grid` with `.cell(col, span, row, row_span)` → `(left, top, width, height)`. (todo 004 §D) |
@@ -202,7 +208,9 @@ focus on actual layout:
 | `h.estimate_text_width_pt(text, font_pt)` | — | Rough pt-width estimate, summed per-char (Korean / CJK ≈ 1.0 × font_pt, ASCII alnum ≈ 0.55, space ≈ 0.3). |
 
 All Keynote-safe (RGBA → RGB JPEG ≤ 1920px normalization happens inside
-the image helpers).
+the image helpers) — except `h.image_asset` and `h.image_layers`, which keep
+a see-through picture as a PNG, and the other three when called with
+`keep_alpha=True`. Keynote was not tried with those.
 
 **Use the grid** — don't scatter ad-hoc `Inches(0.7)` constants. Once
 the title's placed, `g = h.grid(sw=sw, sh=sh)` gives you a uniform 12-

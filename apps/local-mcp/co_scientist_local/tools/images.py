@@ -42,6 +42,126 @@ def _resolve_image_ref(state: State, slug: str | None, ref: str) -> bytes:
         "or an asset filename")
 
 
+def transparency_report(png: bytes) -> dict:
+    """What a picture's see-through pixels actually are — measured on the
+    bytes, never taken from the request that asked for them.
+
+    `verdict` is one of four things, and the fourth is not a softer third:
+      "ok"     some of it is see-through and some of it is not
+      "opaque" nothing is see-through (no alpha channel, or every pixel solid)
+      "empty"  everything is see-through — there is no picture
+      None     could not be measured; `note` says why
+
+    A provider that ignores a transparent request returns a well-formed opaque
+    PNG, and every check on the file's structure passes on it.
+    """
+    try:
+        import io
+        from PIL import Image  # type: ignore
+    except Exception as e:  # pragma: no cover — Pillow comes with python-pptx
+        return {"verdict": None, "note": f"could not measure: Pillow is not installed ({e})"}
+    try:
+        img = Image.open(io.BytesIO(png))
+        img.load()
+        has_alpha = img.mode in ("RGBA", "LA") or "transparency" in img.info
+        if not has_alpha:
+            return {"verdict": "opaque", "has_alpha_channel": False,
+                    "transparent_fraction": 0}
+        alpha = img.convert("RGBA").getchannel("A")
+        hist = alpha.histogram()
+        total = sum(hist) or 1
+        clear = hist[0] / total                 # fully see-through
+        solid = hist[255] / total               # fully solid
+    except Exception as e:
+        return {"verdict": None,
+                "note": f"could not measure: the bytes are not a readable image ({type(e).__name__})"}
+    out = {"has_alpha_channel": True,
+           "transparent_fraction": round(clear, 4),
+           "partly_transparent_fraction": round(max(0.0, 1 - clear - solid), 4)}
+    if solid >= 1:
+        out["verdict"] = "opaque"
+        out["transparent_fraction"] = 0
+    elif clear >= 1:
+        out["verdict"] = "empty"
+    else:
+        out["verdict"] = "ok"
+    return out
+
+
+def _transparency_warning(report: dict) -> str | None:
+    """The sentence for a transparent request whose answer is not usable as
+    one, or could not be told."""
+    verdict = report.get("verdict")
+    if verdict == "ok":
+        return None
+    if verdict == "opaque":
+        return ("a transparent background was asked for and the picture that "
+                "came back is opaque — nothing in it is see-through. It was "
+                "stored as it is; placed on a slide it will cover what is "
+                "behind it. Generate it again rather than use it as a layer.")
+    if verdict == "empty":
+        return ("a transparent background was asked for and the picture that "
+                "came back has nothing in it — every pixel is see-through. "
+                "Generate it again.")
+    return ("a transparent background was asked for, and whether the picture "
+            f"is see-through {report.get('note') or 'could not be measured'} "
+            "— look at it before using it as a layer.")
+
+
+# The shapes the layer model draws, as the image function names them. The
+# function is its own deploy and cannot be imported from here; it refuses
+# anything else on its side too.
+_LAYER_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4",
+                  "9:16", "16:9", "21:9")
+_ASPECT_ALIASES = {"square": "1:1", "landscape": "3:2", "portrait": "2:3"}
+
+
+def _ratio(aspect: str) -> float | None:
+    aspect = _ASPECT_ALIASES.get((aspect or "").strip().lower(), (aspect or "").strip())
+    try:
+        w, h = aspect.split(":")
+        return float(w) / float(h)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def _layer_shape(reference: bytes, aspect_ratio: str) -> tuple[str | None, str | None]:
+    """Will a layer asked at `aspect_ratio` sit on this reference picture?
+    Returns (refusal, warning) — at most one of them.
+
+    Measured on the reference's own pixels, because the name it was asked
+    under does not say: the ordinary picture model draws "16:9" as 1536×1024,
+    which is 3:2, and a 16:9 layer over that plate was the first thing a real
+    run produced (2026-12-30). Refused only when there IS a shape to ask for
+    instead; a reference of no shape the model draws goes ahead with a
+    warning, and one that cannot be read goes ahead with nothing said here.
+    """
+    try:
+        import io
+        from PIL import Image  # type: ignore
+        with Image.open(io.BytesIO(reference)) as img:
+            w, h = img.size
+    except Exception:
+        return None, None
+    if not w or not h:
+        return None, None
+    have, asked = w / h, _ratio(aspect_ratio)
+    if asked is not None and abs(asked - have) / have <= 0.01:
+        return None, None
+    fits = [a for a in _LAYER_ASPECTS if abs(_ratio(a) - have) / have <= 0.01]
+    if fits:
+        return (
+            f"the reference picture is {w}×{h} — the shape {fits[0]!r} — and a "
+            f"layer asked at aspect_ratio={aspect_ratio!r} would not sit on it. "
+            f"Ask for aspect_ratio={fits[0]!r}. (The ordinary picture model "
+            'draws "16:9" as 3:2, so a plate asked at 16:9 is a 3:2 picture.) '
+            "Nothing was sent."), None
+    return None, (
+        f"the reference picture is {w}×{h}, which is none of the shapes the "
+        f"layer model draws ({', '.join(_LAYER_ASPECTS)}): the layer was asked "
+        f"at {aspect_ratio!r} and will not sit on it exactly")
+
+
 def _project_image_style(state: State) -> str:
     """Project-wide image style defined in the web dashboard, stored at
     `projects/{pid}/settings/image_style` as a composed `style_text` string
@@ -71,6 +191,7 @@ def generate_image(
     quality: str | None = None,
     input_image: str | None = None,
     mask: str | None = None,
+    background: str | None = None,
 ) -> dict:
     """Generate an image; either register it as a figure or store as an asset.
 
@@ -83,6 +204,12 @@ def generate_image(
     optional `mask` (same forms; a PNG whose TRANSPARENT area is what gets
     regenerated) confines the edit. Editing is OpenAI-only.
 
+    `background="transparent"` asks for a picture with a see-through ground —
+    a layer to stack on a slide. It is stored as an asset only; an
+    `input_image` given with it is a reference the layer is drawn against, not
+    a canvas to edit. The reply's `transparency` is measured on the bytes that
+    came back (see `transparency_report`).
+
     Returns:
         - figure mode: the figure doc + {prompt, model, style_applied}
         - asset mode: {asset_id, blob_path, size_bytes, prompt, model, style_applied}
@@ -93,22 +220,53 @@ def generate_image(
         raise NotFound(f"paper not found: {slug!r} in project {state.project_id!r}")
     if not prompt or not prompt.strip():
         raise ValueError("prompt is required")
+    if background is not None and background != "transparent":
+        raise ValueError(
+            f"background={background!r} is not taken — the one value is "
+            '"transparent"; leave it out for an ordinary picture')
+    if background and figure_number is not None:
+        raise ValueError(
+            "a transparent picture is stored as an asset, not as a paper "
+            "figure — a figure is printed on whatever the renderer puts "
+            "behind it. Pass asset_filename= instead of figure_number=")
+    if background and mask:
+        raise ValueError(
+            "a mask confines an edit of the picture itself; with a transparent "
+            "background input_image is only a reference — leave the mask out")
 
     style = _project_image_style(state) if apply_style else ""
     final_prompt = f"{prompt.strip()}\n\nVisual style: {style}" if style else prompt
 
     gen = state.require_image_gen()
+    # Named only when asked for: a generator written before the option existed
+    # has no such argument, and must not start failing on ordinary pictures.
+    extra = {"background": background} if background else {}
+    shape_warning = None
     if input_image is not None:
         img_bytes = _resolve_image_ref(state, slug, input_image)
         mask_bytes = _resolve_image_ref(state, slug, mask) if mask else None
+        if background:
+            # Before the provider is paid: a layer of another shape than the
+            # picture it is drawn against cannot be stacked on it.
+            refusal, shape_warning = _layer_shape(img_bytes, aspect_ratio)
+            if refusal:
+                raise ValueError(refusal)
         png = gen.edit(
             prompt=final_prompt, image=img_bytes, mask=mask_bytes,
-            aspect_ratio=aspect_ratio, model=model, quality=quality,
+            aspect_ratio=aspect_ratio, model=model, quality=quality, **extra,
         )
     else:
         png = gen.generate(
-            prompt=final_prompt, aspect_ratio=aspect_ratio, model=model, quality=quality,
+            prompt=final_prompt, aspect_ratio=aspect_ratio, model=model,
+            quality=quality, **extra,
         )
+    seen: dict = {}
+    if background:
+        report = transparency_report(png)
+        seen = {"background": background, "transparency": report}
+        warnings = [w for w in (_transparency_warning(report), shape_warning) if w]
+        if warnings:
+            seen["warnings"] = warnings
 
     if figure_number is not None:
         # Spill to a temp file so add_figure's existing local_path path works.
@@ -159,6 +317,7 @@ def generate_image(
         "style_applied": style or None,
         "edited_from": input_image or None,
         "created_at": now_iso(),
+        **{k: v for k, v in seen.items() if k != "warnings"},
     })
     return {
         "mode": "asset", "asset_id": asset_id, "blob_path": blob_path,
@@ -168,6 +327,7 @@ def generate_image(
         "edited": input_image is not None,
         "scope": "paper" if slug else "project",
         "dashboard_url": state.dashboard_url("papers", slug) if slug else state.dashboard_url(),
+        **seen,
     }
 
 

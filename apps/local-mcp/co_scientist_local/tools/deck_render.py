@@ -759,18 +759,43 @@ def _ensure_contrast(fg_hex: str, bg_hex: str) -> str:
             >= _contrast_ratio("#FFFFFF", bg_hex) else "#FFFFFF")
 
 
-def _normalize_image_for_pptx(img_path: str, target_width: int = 1920):
+def _see_through(img) -> bool:
+    """Does this picture have a pixel that lets what is behind it show? An
+    alpha channel that is solid everywhere does not count."""
+    if img.mode not in ("RGBA", "LA") and "transparency" not in img.info:
+        return False
+    return img.convert("RGBA").getchannel("A").getextrema()[0] < 255
+
+
+def _normalize_image_for_pptx(img_path: str, target_width: int = 1920, *,
+                              keep_alpha: bool = False):
     """RGBA / palette PNGs and oversized images → RGB JPEG ≤ target_width px,
     returned as a BytesIO. Mirrors the original co-scientist's todo 032
     normalization: Keynote rejects python-pptx output when slides embed RGBA
     or huge PNGs, so every picture goes through this guard before
     `add_picture`. If PIL can't process the source (corrupt, exotic format,
-    Pillow missing), returns the original path so embedding still works."""
+    Pillow missing), returns the original path so embedding still works.
+
+    `keep_alpha=True` is the one way round the flattening: a picture that
+    really has see-through pixels stays an RGBA PNG (still ≤ target_width), so
+    the slide's ground and the pictures under it show through. A picture with
+    nothing see-through takes the JPEG path whatever was asked — there is
+    nothing to keep. The Keynote caution above was not re-measured for these
+    files; that is why it is asked for and not the default."""
     try:
         import io
         from PIL import Image  # type: ignore — python-pptx pulls this in
         img = Image.open(img_path)
         img.load()  # surface truncation errors here, not on .split()
+        if keep_alpha and _see_through(img):
+            img = img.convert("RGBA")
+            if img.width > target_width:
+                new_h = round(img.height * target_width / img.width)
+                img = img.resize((target_width, new_h), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", optimize=True)
+            buf.seek(0)
+            return buf
         if img.mode in ("RGBA", "LA", "P"):
             bg = Image.new("RGB", img.size, "white")
             if img.mode == "RGBA":
@@ -795,7 +820,8 @@ def _normalize_image_for_pptx(img_path: str, target_width: int = 1920):
 
 
 def _place_picture(slide, img_path: str, *, left, top, box_w, box_h,
-                   fit: str = "contain", inset: int = 0) -> None:
+                   fit: str = "contain", inset: int = 0,
+                   keep_alpha: bool = False):
     """Place an image inside the box at (left, top, box_w, box_h).
 
     fit='contain' — scaled to fit entirely, centered, letterboxed; never
@@ -807,12 +833,16 @@ def _place_picture(slide, img_path: str, *, left, top, box_w, box_h,
     image inside a card/box looking flush while its outline survives.
 
     Every image is normalized to Keynote-safe RGB JPEG ≤ 1920px (todo 032)
-    before embedding."""
+    before embedding — unless `keep_alpha` is set and the picture is really
+    see-through, when it stays a PNG (see `_normalize_image_for_pptx`).
+
+    Returns the picture shape."""
     if inset:
         inset = max(0, min(int(inset), int(min(box_w, box_h) // 2 - 1)))
         left, top = int(left) + inset, int(top) + inset
         box_w, box_h = int(box_w) - 2 * inset, int(box_h) - 2 * inset
-    pic = slide.shapes.add_picture(_normalize_image_for_pptx(img_path), left, top)
+    pic = slide.shapes.add_picture(
+        _normalize_image_for_pptx(img_path, keep_alpha=keep_alpha), left, top)
     iw, ih = pic.width, pic.height
     if fit == "cover" and iw > 0 and ih > 0:
         image_ar, box_ar = iw / ih, box_w / box_h
@@ -830,6 +860,7 @@ def _place_picture(slide, img_path: str, *, left, top, box_w, box_h,
         pic.height = int(ih * scale)
         pic.left = int(left + (box_w - pic.width) / 2)
         pic.top = int(top + (box_h - pic.height) / 2)
+    return pic
 
 
 # Typography for native text. Presentation-scale but tuned a notch down
@@ -1981,14 +2012,14 @@ def _build_code_namespace(slide, row, state, slug, tmpd, *,
             return int(Pt(1.5))
 
     def _image_from_path(*args, left, top, width, height, fit="contain",
-                         inner_margin="hairline"):
+                         inner_margin="hairline", keep_alpha=False):
         _, path = _peel_slide(args, want_one_after=True)
         _place_picture(slide, str(path),
                        left=left, top=top, box_w=width, box_h=height, fit=fit,
-                       inset=_inset_emu(inner_margin))
+                       inset=_inset_emu(inner_margin), keep_alpha=keep_alpha)
 
     def _image_from_region(*args, left, top, width, height, fit="contain",
-                           inner_margin="hairline"):
+                           inner_margin="hairline", keep_alpha=False):
         _, region_id = _peel_slide(args, want_one_after=True)
         if placed_regions is not None:
             placed_regions.add(region_id)
@@ -2011,17 +2042,101 @@ def _build_code_namespace(slide, row, state, slug, tmpd, *,
         tmp.write_bytes(blob)
         _place_picture(slide, str(tmp),
                        left=left, top=top, box_w=width, box_h=height, fit=fit,
-                       inset=_inset_emu(inner_margin))
+                       inset=_inset_emu(inner_margin), keep_alpha=keep_alpha)
 
     def _image_from_figure(*args, left, top, width, height, fit="contain",
-                           inner_margin="hairline"):
+                           inner_margin="hairline", keep_alpha=False):
         _, figure_number = _peel_slide(args, want_one_after=True)
         png = _figure_png(state, slug, int(figure_number))
         tmp = pathlib.Path(tmpd) / f"figure_{figure_number}_{row['id']}.png"
         tmp.write_bytes(png)
         _place_picture(slide, str(tmp),
                        left=left, top=top, box_w=width, box_h=height, fit=fit,
-                       inset=_inset_emu(inner_margin))
+                       inset=_inset_emu(inner_margin), keep_alpha=keep_alpha)
+
+    # ── assets and layers ────────────────────────────────────────────────
+    # An asset is what `generate_image(asset_filename=…)` stores: the paper's
+    # own first, then the project's. These two keep a see-through picture
+    # see-through, which the three helpers above do only when asked.
+    _asset_files: dict[str, pathlib.Path] = {}
+
+    def _asset_file(ref) -> pathlib.Path:
+        ref = str(ref)
+        if ref in _asset_files:
+            return _asset_files[ref]
+        from . import images as _images
+        try:
+            data = _images._resolve_image_ref(state, slug, ref)
+        except NotFound:
+            try:
+                data = _images._resolve_image_ref(state, None, ref)
+            except NotFound:
+                raise ValueError(
+                    f"asset {ref!r} is not among this paper's assets or the "
+                    "project's — pass its filename or asset_id as "
+                    "generate_image stored it") from None
+        tmp = pathlib.Path(tmpd) / f"asset_{row['id']}_{len(_asset_files)}.png"
+        tmp.write_bytes(data)
+        _asset_files[ref] = tmp
+        return tmp
+
+    def _rect(pic):
+        return (pic.left, pic.top, pic.width, pic.height)
+
+    def _image_from_asset(*args, left, top, width, height, fit="contain",
+                          inner_margin="hairline", keep_alpha=True):
+        _, ref = _peel_slide(args, want_one_after=True)
+        return _rect(_place_picture(
+            slide, str(_asset_file(ref)),
+            left=left, top=top, box_w=width, box_h=height, fit=fit,
+            inset=_inset_emu(inner_margin), keep_alpha=keep_alpha))
+
+    def _image_layers(*args, left, top, width, height, fit="contain",
+                      inner_margin="hairline"):
+        """Several pictures in ONE box, the first at the bottom. Refused —
+        before anything is placed — when the pictures are not one shape (they
+        would not sit on each other) or when one over the bottom has nothing
+        see-through (it would hide everything under it)."""
+        from PIL import Image  # type: ignore — python-pptx pulls this in
+        _, refs = _peel_slide(args, want_one_after=True)
+        if isinstance(refs, (str, bytes, pathlib.Path)):
+            refs = [refs]
+        refs = list(refs or [])
+        if not refs:
+            raise ValueError("image_layers needs at least one picture, bottom first")
+        files = [_asset_file(r) for r in refs]
+        shapes = []
+        for i, (ref, f) in enumerate(zip(refs, files)):
+            with Image.open(f) as img:
+                img.load()
+                shapes.append(img.width / img.height)
+                if i and not _see_through(img):
+                    raise ValueError(
+                        f"layer {i + 1} ({ref!r}) is opaque: nothing in it is "
+                        "see-through, so it would cover the layers under it. "
+                        'Generate it with background="transparent", or put it '
+                        "first if it is the base")
+        for i, ar in enumerate(shapes[1:], start=2):
+            if abs(ar - shapes[0]) / shapes[0] > 0.01:
+                raise ValueError(
+                    f"layer {i} ({refs[i - 1]!r}) has aspect ratio {ar:.3f} and "
+                    f"the bottom layer {shapes[0]:.3f} — layers of different "
+                    "shapes do not sit on each other. Generate every layer at "
+                    "the base's aspect_ratio")
+        pics = [
+            _place_picture(slide, str(f), left=left, top=top, box_w=width,
+                           box_h=height, fit=fit, inset=_inset_emu(inner_margin),
+                           keep_alpha=True)
+            for f in files
+        ]
+        # One rectangle for all: pixel rounding between files of one shape
+        # must not leave a layer a hair off the one under it.
+        for pic in pics[1:]:
+            pic.left, pic.top = pics[0].left, pics[0].top
+            pic.width, pic.height = pics[0].width, pics[0].height
+            pic.crop_left, pic.crop_right = pics[0].crop_left, pics[0].crop_right
+            pic.crop_top, pic.crop_bottom = pics[0].crop_top, pics[0].crop_bottom
+        return _rect(pics[0])
 
     def _deck_chrome(*args, page_number=_PAGE_AUTO, total=_TOTAL_AUTO, **kwargs):
         """Wrap h.deck_chrome to default `page_number` to this slide's
@@ -2063,6 +2178,8 @@ def _build_code_namespace(slide, row, state, slug, tmpd, *,
         image_path=_image_from_path,
         image_region=_image_from_region,
         image_figure=_image_from_figure,
+        image_asset=_image_from_asset,      # a generated asset, see-through kept
+        image_layers=_image_layers,         # assets stacked in one box, bottom first
         grid=_h.grid,                       # todo 004 §D — design grid
         SPACING_UNIT_PT=_h.SPACING_UNIT_PT,  # 8pt vertical rhythm
         icon=_h.icon,                       # todo 004 §C — iconography

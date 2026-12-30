@@ -85,6 +85,20 @@ def _openai_images_edit(*, api_key: str, prompt: str, image: bytes,
     raise RuntimeError(f"OpenAI edit response had no image data: {payload!r}")
 
 
+# Only the hosted service can return a see-through picture. An own-key
+# generator that IGNORED the option would hand back an opaque picture the
+# caller paid for and believes is transparent, so it refuses instead.
+_NO_TRANSPARENT = (
+    "a transparent background is made by the hosted image service only "
+    "(Pro plan) — this session generates with its own {what} key, which "
+    "would return an opaque picture. Nothing was sent.")
+
+
+def _refuse_transparent(background: str | None, what: str) -> None:
+    if background == "transparent":
+        raise RuntimeError(_NO_TRANSPARENT.format(what=what))
+
+
 class ImageGenerator(Protocol):
     def generate(
         self,
@@ -93,11 +107,17 @@ class ImageGenerator(Protocol):
         aspect_ratio: str = "1:1",
         model: str | None = None,
         quality: str | None = None,
+        background: str | None = None,
     ) -> bytes:
         """Generate an image. Returns the PNG (or other format) bytes.
 
         `quality` (gpt-image: low/medium/high/auto) is passed to the provider
         when set; None leaves the provider default.
+
+        `background="transparent"` asks for a see-through ground. Callers pass
+        the argument only when it was asked for, so a generator written before
+        it existed keeps working — and one that cannot do it must refuse, not
+        ignore it.
         """
         ...
 
@@ -110,11 +130,16 @@ class ImageGenerator(Protocol):
         aspect_ratio: str = "1:1",
         model: str | None = None,
         quality: str | None = None,
+        background: str | None = None,
     ) -> bytes:
         """Edit `image` (PNG bytes) guided by `prompt`, optionally within the
         transparent area of `mask`. Returns PNG bytes. Use for character-
         consistency (keep the face, change outfit/pose), outpaint, object
-        removal. Not every backend supports it (Gemini free tier does not)."""
+        removal. Not every backend supports it (Gemini free tier does not).
+
+        With `background="transparent"` the image is a REFERENCE, not a canvas:
+        the answer is a new see-through picture drawn against it (a layer over
+        a base plate)."""
         ...
 
 
@@ -136,7 +161,9 @@ class LocalGeminiImageGenerator:
         aspect_ratio: str = "1:1",
         model: str = "imagen-3",
         quality: str | None = None,
+        background: str | None = None,
     ) -> bytes:
+        _refuse_transparent(background, "Gemini")
         # Gemini path ignores quality (no equivalent knob).
         # Lazy import — pip extra `gemini` pulls google-generativeai
         try:
@@ -157,7 +184,8 @@ class LocalGeminiImageGenerator:
         raise RuntimeError("no image bytes in Gemini response")
 
     def edit(self, *, prompt, image, mask=None, aspect_ratio="1:1",
-             model="imagen-3", quality=None) -> bytes:
+             model="imagen-3", quality=None, background=None) -> bytes:
+        _refuse_transparent(background, "Gemini")
         raise RuntimeError(
             "image editing (reference image) is not supported on the Gemini "
             "free tier — set OPENAI_API_KEY for the OpenAI edit path, or use a "
@@ -200,12 +228,14 @@ class LocalOpenAIImageGenerator:
         aspect_ratio: str = "1:1",
         model: str | None = None,
         quality: str | None = None,
+        background: str | None = None,
     ) -> bytes:
         import base64
         import json as _json
         import urllib.error
         import urllib.request
 
+        _refuse_transparent(background, "OpenAI")
         size = self.SIZE_MAP.get(aspect_ratio, "1024x1024")
         # gpt-image returns b64_json (no response_format param needed).
         payload: dict = {
@@ -240,8 +270,9 @@ class LocalOpenAIImageGenerator:
         raise RuntimeError(f"OpenAI response had no image data: {payload!r}")
 
     def edit(self, *, prompt, image, mask=None, aspect_ratio="1:1",
-             model=None, quality=None) -> bytes:
+             model=None, quality=None, background=None) -> bytes:
         import urllib.error
+        _refuse_transparent(background, "OpenAI")
         size = self.SIZE_MAP.get(aspect_ratio, "1024x1024")
         try:
             return _openai_images_edit(
@@ -251,6 +282,28 @@ class LocalOpenAIImageGenerator:
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")[:500]
             raise RuntimeError(f"OpenAI edit HTTP {e.code}: {err_body}") from e
+
+
+def _acknowledged(resp, background: str | None) -> None:
+    """A background that was asked for must be acknowledged by the service.
+
+    A service version from before the option existed ignores the field and
+    answers with an ordinary opaque picture — a well-formed reply to a request
+    it never read. The picture is not returned in that case."""
+    if not background:
+        return
+    said = None
+    try:
+        said = resp.headers.get("X-Background")
+    except Exception:
+        said = None
+    if said != background:
+        raise RuntimeError(
+            f"the image service did not acknowledge background={background!r}: "
+            "it answered with an ordinary picture, which means the service has "
+            "not been updated to draw transparent ones yet. The picture was "
+            "not kept. (The request may have counted against this month's "
+            "images.)")
 
 
 class CloudFunctionImageGenerator:
@@ -280,6 +333,7 @@ class CloudFunctionImageGenerator:
         aspect_ratio: str = "1:1",
         model: str | None = None,
         quality: str | None = None,
+        background: str | None = None,
     ) -> bytes:
         import json as _json
         import urllib.error
@@ -291,6 +345,9 @@ class CloudFunctionImageGenerator:
             payload["model"] = model
         if quality:
             payload["quality"] = quality
+        if background:
+            # The service picks the provider that can do it.
+            payload["background"] = background
 
         req = bearer.request(
             self._url,
@@ -301,6 +358,7 @@ class CloudFunctionImageGenerator:
         try:
             # Match the Cloud Function's 300s ceiling — image gen is slow.
             with urllib.request.urlopen(req, timeout=310) as resp:
+                _acknowledged(resp, background)
                 return resp.read()
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")[:500]
@@ -317,7 +375,7 @@ class CloudFunctionImageGenerator:
             raise RuntimeError(f"Cloud Function HTTP {e.code}: {err_body}") from e
 
     def edit(self, *, prompt, image, mask=None, aspect_ratio="1:1",
-             model=None, quality=None) -> bytes:
+             model=None, quality=None, background=None) -> bytes:
         import base64
         import json as _json
         import urllib.error
@@ -334,11 +392,14 @@ class CloudFunctionImageGenerator:
             payload["model"] = model
         if quality:
             payload["quality"] = quality
+        if background:
+            payload["background"] = background
         req = bearer.request(
             self._url, token=token, data=_json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=310) as resp:
+                _acknowledged(resp, background)
                 return resp.read()
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")[:500]
@@ -376,22 +437,23 @@ class FakeImageGenerator:
         aspect_ratio: str = "1:1",
         model: str | None = None,
         quality: str | None = None,
+        background: str | None = None,
     ) -> bytes:
         if self._quota_exceeded:
             raise QuotaExceeded("test-quota-exceeded")
         self.calls.append({
             "prompt": prompt, "aspect_ratio": aspect_ratio, "model": model,
-            "quality": quality,
+            "quality": quality, "background": background,
         })
         return self._png
 
     def edit(self, *, prompt, image, mask=None, aspect_ratio="1:1",
-             model=None, quality=None) -> bytes:
+             model=None, quality=None, background=None) -> bytes:
         if self._quota_exceeded:
             raise QuotaExceeded("test-quota-exceeded")
         self.calls.append({
             "op": "edit", "prompt": prompt, "aspect_ratio": aspect_ratio,
-            "model": model, "quality": quality,
+            "model": model, "quality": quality, "background": background,
             "image_bytes": len(image or b""), "has_mask": mask is not None,
         })
         return self._png
