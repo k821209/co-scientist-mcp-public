@@ -1,7 +1,8 @@
 # Layered pictures — a scene built from see-through layers
 
 A generated picture is normally one opaque rectangle. Asked with a transparent
-background (`generate_image`, its `background` argument) it is a cut-out, and
+background (`generate_image`, its `background` argument — drawn by the Gemini
+image model people call nano-banana, 나노바나나) it is a cut-out, and
 several cut-outs drawn against one base plate stack into a scene whose parts
 are separate objects on the slide. This file is when that is worth it, how to
 make the layers so they sit on each other, and what to check. The tool's own
@@ -25,9 +26,10 @@ scene costs three. Use layers when the separation does work:
   picture.
 
 Not for a data plot (that is an analysis run), not for a paper figure
-(`h.image_figure`), and not when a single picture says it. Decide the layers
-in the outline, with the other image decisions (§4.5), and show the user ONE
-finished scene before generating the rest (§4.9).
+(`h.image_figure`), and not when a single picture says it. The candidates are
+marked in the outline with the other image decisions (§4.5) and put to the
+user there with the number of pictures they cost; generate after their yes,
+and show ONE finished scene before generating the rest (§4.9).
 
 ## Making the layers
 

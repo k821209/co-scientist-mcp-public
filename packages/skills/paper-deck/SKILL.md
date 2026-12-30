@@ -351,6 +351,15 @@ slide's narrative impact?* Rough heuristics by role:
 > chapter dividers fell back to text-only") rather than silently
 > producing a deck the user will reject.
 
+**Then one question of the outline as a whole, not of a slide:** does a run
+of consecutive slides build ONE scene up a step at a time, or do two slides
+show the same base with one part changed? (A single reference genome → several
+accessions → core and variable genes → the graph: four slides, one scene.)
+That run is a candidate for a **layered scene** — one base plate and one
+see-through layer a step, drawn by the Gemini image model people call
+nano-banana (§5f). Mark the run and count its pictures: the plate and every
+layer are one image each of the plan's allowance.
+
 For every "yes", DRAFT the scene prompt in 1–2 sentences (no style
 hint — that comes from `image_style` automatically). Examples:
 
@@ -377,6 +386,16 @@ image, decide whether the image is the WHOLE slide or a REGION:
   "<scene>", "x": 0.05, "y": 0.15, "w": 0.45, "h": 0.7}])` with a
   region box that matches your text layout (text on the OTHER half
   of the slide).
+- **Layered scene** (the run marked in Step 2): neither of the above. The
+  plate and the layers are assets, made and stacked the way
+  `references/layers.md` says, and placed in slide code in §5.
+
+**Step 4 — say what you decided, with the outline.** When the outline goes
+to the user, name the slides that get an image, the runs that are layered-
+scene candidates, and how many pictures the layers come to. When no run is a
+candidate, say that in one line — a user who has never heard of layers cannot
+ask for them, and one who has needs to know they were considered. Generate a
+layer only after the user has said yes to that scene.
 
 After §5 authoring + §6 render, the renderer materializes every
 region — Pro-gated; cost is charged at render time. If the user
@@ -561,13 +580,16 @@ user an uploaded slide image is inaccessible.
 
 ### 5f. Layered pictures — a scene from see-through layers
 
-`references/layers.md`: a generated picture with a transparent background is
-a cut-out, and several drawn against one base plate stack into a scene
+`references/layers.md`: a generated picture with a transparent background
+(the Gemini image model, "nano-banana" / 나노바나나) is a cut-out, and
+several drawn against one base plate stack into a scene
 (`h.image_layers`) — for a build-up over consecutive slides, one base with one
 thing changed, or a cut-out on a tinted ground. Each layer is one image of
-the plan's allowance. Read it before asking `generate_image` for a
-transparent background: the layers have to be made a particular way to sit on
-each other, and the reply says whether the picture is really see-through.
+the plan's allowance. Which slides are candidates is decided at the outline
+(§4.5) and put to the user there. Read the file before asking
+`generate_image` for a transparent background: the layers have to be made a
+particular way to sit on each other, and the reply says whether the picture
+is really see-through.
 
 ### 5d–5e. What good looks like, and the AI-slide look
 
