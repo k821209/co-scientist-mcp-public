@@ -35,6 +35,8 @@ Before any git operation, audit `release/` for:
   Pass 1 logic.)
 - **README accuracy** — does the README describe what's actually in
   the folder? Are the run instructions correct?
+- **The reported numbers can be recomputed** — see 2a.
+- **The README lets a reader of the paper find their way** — see 2b.
 - **Remote reachability** — any URLs / DOIs in the README resolve?
 - **Licensing** — is there a LICENSE file? If not, ask the user
   which license.
@@ -45,6 +47,54 @@ Three outcomes:
   before continuing.
 - **FAIL** — refuse to push. Only continue if the user explicitly
   passes `--force` AND re-confirms each blocking issue individually.
+
+### 2a. A check that recomputes what the paper reports
+
+A reviewer who clones the repo asks one thing first: do I get the
+paper's numbers? A README that states them by hand cannot answer —
+nothing holds the typed number to the code, and it is the copy that
+drifts at the next re-run.
+
+So the release carries its reported numbers as a file the code wrote
+(a results table), and one command that computes them again from the
+released code and data, compares, and exits non-zero on a difference
+beyond a stated tolerance. Which numbers: the ones the manuscript
+cites from this analysis — `/analysis-audit` Pass 2 is the list.
+
+- **Run the command yourself before the push**, in a clean copy of
+  `release/` — a check that passes only beside the unreleased files
+  is not the release's check.
+- Numbers in the README are copied from the results table, and the
+  README says which file and which command they come from.
+- **Part of it cannot be recomputed from the release** (data that
+  cannot be shared, a week on a cluster, a licensed solver): the
+  README says WHICH numbers and why, and the check covers the rest
+  from the deepest intermediate that can be released. "Not
+  recomputable here" written down is a statement; silence reads as
+  "recomputable".
+- No such command, and no statement why: **WARN**. The command
+  exists and fails: **FAIL** — the repo and the paper disagree, and
+  that is settled before anything is pushed, not after.
+- A timing or a speed is a reported number too: it has the script
+  that measured it in the repo, or it is not in the README.
+
+A repo that will keep changing after the paper wants that command in
+its CI; for a frozen release the command in the README is enough.
+
+### 2b. Two things the README says to a reader who holds the paper
+
+- **Names.** Where the paper and the code call one thing by two names
+  (a method, a quantity, a sample group, a column), the README has a
+  two-column table: in the paper / in this repo. Without it the
+  reader greps for the paper's term and concludes the analysis is
+  missing.
+- **What of the paper is not here.** One short list: analyses, data
+  or figures the paper reports that this repo does not contain, each
+  with where it is instead or why it is not released. If everything
+  the paper reports from this analysis is here, the README says that
+  in a line.
+
+Either one missing is a **WARN**.
 
 ### 3. Git state pre-flight
 
@@ -91,6 +141,7 @@ Append an entry to `analysis/<group>/RELEASE.md`:
 ## 2026-05-20
 - repo:   https://github.com/<user>/<repo>
 - commit: <SHA>
+- check:  <the recompute command and its result, or what the README says instead>
 - note:   <what this release contains>
 ```
 
